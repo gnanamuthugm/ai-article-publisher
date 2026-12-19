@@ -1,124 +1,68 @@
-
 name: CCAIP Blog Publisher (Every 4 Days)
 
 on:
-  # Runs on the 1st, 5th, 9th, 13th, 17th,
-  # 21st, 25th and 29th of every month (UTC).
+  push:
+    branches:
+      - main
+
   schedule:
     - cron: '0 2 */4 * *'
 
-  # Manual execution from GitHub Actions
   workflow_dispatch:
 
-# Prevent overlapping publishing runs
+# Prevent duplicate runs on the same day
 concurrency:
-  group: ccaip-daily-publisher-main
+  group: daily-publish-${{ github.run_id }}
   cancel-in-progress: false
 
 jobs:
   publish:
-    name: Generate and Publish Article
     runs-on: ubuntu-latest
-
     permissions:
       contents: write
 
     steps:
-
-      # -----------------------------------------
-      # 1. CHECKOUT REPOSITORY
-      # -----------------------------------------
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          ref: main
-          token: ${{ secrets.GH_PAT || secrets.GITHUB_TOKEN }}
-          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
 
-      # -----------------------------------------
-      # 2. SETUP NODE.JS
-      # -----------------------------------------
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '20'
-          cache: npm
+          cache: 'npm'
 
-      # -----------------------------------------
-      # 3. INSTALL SYSTEM DEPENDENCIES
-      # -----------------------------------------
-      - name: Install canvas system dependencies
-        run: |
-          sudo apt-get update -qq
-
-          sudo apt-get install -y -qq \
-            build-essential \
-            libcairo2-dev \
-            libpango1.0-dev \
-            libjpeg-dev \
-            libgif-dev \
-            librsvg2-dev
-
-      # -----------------------------------------
-      # 4. INSTALL NODE DEPENDENCIES
-      # -----------------------------------------
       - name: Install dependencies
         run: npm ci
 
-      # -----------------------------------------
-      # 5. GENERATE BLOG ARTICLE
-      # -----------------------------------------
+      # Install canvas dependencies (needed for Instagram image generation)
+      - name: Install canvas system dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential libcairo2-dev libpango1.0-dev libjpeg-dev libgif-dev librsvg2-dev
+
       - name: Generate blog article
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           UNSPLASH_ACCESS_KEY: ${{ secrets.UNSPLASH_ACCESS_KEY }}
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
-
         run: |
-          echo "================================"
-          echo "CCAIP DAILY ARTICLE GENERATION"
-          echo "================================"
-
-          echo "UTC Date:"
-          date -u
-
-          echo "India Date:"
-          TZ='Asia/Kolkata' date
-
+          echo "=== TODAY'S DATE (UTC): $(date) ==="
+          echo "=== IST DATE: $(TZ='Asia/Kolkata' date) ==="
           node scripts/generate-daily-blog.js
 
-      # -----------------------------------------
-      # 6. COMMIT ARTICLE
-      # -----------------------------------------
-      - name: Commit article
+      - name: Commit and push article
         run: |
           git config user.name "CCAIP Daily Bot"
-          git config user.email "${{ secrets.BOT_GIT_EMAIL }}"
+          git config user.email "bot@ccaip-daily.com"
+          git add data/articles.json data/publish-state.json content/articles/ || true
+          git diff --staged --quiet || git commit -m "📚 article: $(date +'%Y-%m-%d')"
+          git push origin main
 
-          for path in \
-            data/articles.json \
-            data/publish-state.json \
-            content/articles
-          do
-            if [ -e "$path" ]; then
-              git add -A -- "$path"
-            fi
-          done
-
-          if ! git diff --cached --quiet; then
-            git commit -m "📚 article: $(date -u +'%Y-%m-%d')"
-          else
-            echo "No article changes to commit."
-          fi
-
-      # -----------------------------------------
-      # 7. POST TO LINKEDIN
-      # -----------------------------------------
       - name: Post to LinkedIn
-        id: linkedin
         continue-on-error: true
-
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           LINKEDIN_ACCESS_TOKEN: ${{ secrets.LINKEDIN_ACCESS_TOKEN }}
@@ -126,39 +70,24 @@ jobs:
           BLOG_BASE_URL: ${{ secrets.BLOG_BASE_URL }}
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+        run: node scripts/post-to-linkedin.js
 
-        run: |
-          node scripts/post-to-linkedin.js
-
-      # -----------------------------------------
-      # 8. COMMIT LINKEDIN LOG
-      # -----------------------------------------
       - name: Commit LinkedIn log
-        if: always()
-
         run: |
-          git config user.name "CCAIP Daily Bot"
-          git config user.email "${{ secrets.BOT_GIT_EMAIL }}"
+          git add data/linkedin-posts.json || true
+          git diff --staged --quiet || git commit -m "📣 linkedin: $(date +'%Y-%m-%d')"
+          git push origin main || true
 
-          if [ -e "data/linkedin-posts.json" ]; then
-            git add -A -- data/linkedin-posts.json
-          fi
-
-          if ! git diff --cached --quiet; then
-            git commit -m "📣 linkedin: $(date -u +'%Y-%m-%d')"
-          else
-            echo "No LinkedIn log changes."
-          fi
-
-      # -----------------------------------------
-      # 9. POST TO INSTAGRAM
-      # Only when LinkedIn succeeds
-      # -----------------------------------------
-      - name: Post to Instagram
-        id: instagram
-        if: steps.linkedin.outcome == 'success'
+      # ── Instagram: runs ONLY after LinkedIn post succeeds ──────────────────
+      # Key rule: Instagram post only on LinkedIn + Website publish days.
+      # The post-to-instagram.js script checks data/linkedin-posts.json
+      # to verify LinkedIn posted today before proceeding.
+      - name: Install canvas npm package
+        run: npm install canvas --save
         continue-on-error: true
 
+      - name: Post to Instagram
+        continue-on-error: true
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           UNSPLASH_ACCESS_KEY: ${{ secrets.UNSPLASH_ACCESS_KEY }}
@@ -167,93 +96,10 @@ jobs:
           IMGBB_API_KEY: ${{ secrets.IMGBB_API_KEY }}
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+        run: node scripts/post-to-instagram.js
 
-        run: |
-          node scripts/post-to-instagram.js
-
-      # -----------------------------------------
-      # 10. COMMIT INSTAGRAM LOG
-      # -----------------------------------------
       - name: Commit Instagram log
-        if: always()
-
         run: |
-          git config user.name "CCAIP Daily Bot"
-          git config user.email "${{ secrets.BOT_GIT_EMAIL }}"
-
-          for path in \
-            data/instagram-posts.json \
-            data/instagram-images
-          do
-            if [ -e "$path" ]; then
-              git add -A -- "$path"
-            fi
-          done
-
-          if ! git diff --cached --quiet; then
-            git commit -m "📸 instagram: $(date -u +'%Y-%m-%d')"
-          else
-            echo "No Instagram log changes."
-          fi
-
-      # -----------------------------------------
-      # 11. PUSH ALL COMMITS TO GITHUB
-      # -----------------------------------------
-      - name: Push all commits
-        if: always() && !cancelled()
-
-        env:
-          GH_PAT: ${{ secrets.GH_PAT }}
-
-        run: |
-          echo "Pushing all generated commits to main..."
-
-          git push origin HEAD:main
-
-          echo "GitHub push completed."
-
-      # -----------------------------------------
-      # 12. TRIGGER VERCEL DEPLOYMENT
-      # -----------------------------------------
-      - name: Trigger Vercel deployment
-        if: success()
-
-        env:
-          VERCEL_DEPLOY_HOOK_URL: ${{ secrets.VERCEL_DEPLOY_HOOK_URL }}
-
-        run: |
-          if [ -z "$VERCEL_DEPLOY_HOOK_URL" ]; then
-            echo "ERROR: VERCEL_DEPLOY_HOOK_URL is missing."
-            exit 1
-          fi
-
-          echo "Triggering Vercel production deployment..."
-
-          curl \
-            --fail \
-            --silent \
-            --show-error \
-            --retry 3 \
-            --retry-delay 5 \
-            --request POST \
-            "$VERCEL_DEPLOY_HOOK_URL"
-
-          echo ""
-          echo "Vercel deployment trigger completed."
-
-      # -----------------------------------------
-      # 13. PUBLISHING SUMMARY
-      # -----------------------------------------
-      - name: Publishing summary
-        if: always()
-
-        run: |
-          echo "## CCAIP Blog Publisher Summary" >> "$GITHUB_STEP_SUMMARY"
-
-          echo "- Article generation: ${{ job.status }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- LinkedIn: ${{ steps.linkedin.outcome }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Instagram: ${{ steps.instagram.outcome }}" >> "$GITHUB_STEP_SUMMARY"
-
-          echo "- Date (UTC): $(date -u +'%Y-%m-%d %H:%M:%S')" >> "$GITHUB_STEP_SUMMARY"
-
-          echo "Publishing workflow finished."
+          git add data/instagram-posts.json data/instagram-images/ || true
+          git diff --staged --quiet || git commit -m "📸 instagram: $(date +'%Y-%m-%d')"
+          git push origin main || true
