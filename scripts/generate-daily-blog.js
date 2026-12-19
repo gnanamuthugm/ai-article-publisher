@@ -400,8 +400,8 @@ Return ONLY valid JSON (no markdown, no backticks):
   "realWorldExample": "2-3 sentences: real company + what they did + measurable results",
   "keyPoints": ["Takeaway 1","Takeaway 2","Takeaway 3","Takeaway 4","Takeaway 5"],
   "quiz": [
-    {"question": "Question directly from this article","options": ["A. option","B. option","C. option","D. option"],"answer": "A"},
-    {"question": "Another question from this article","options": ["A. option","B. option","C. option","D. option"],"answer": "B"}
+    {"question": "Question directly from this article","options": ["A. option","B. option","C. option","D. option"],"answer": "A. option"},
+    {"question": "Another question from this article","options": ["A. option","B. option","C. option","D. option"],"answer": "B. option"}
   ],
   "tags": ["${category.id}", "contact-center", "ai"]
 }`;

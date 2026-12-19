@@ -20,11 +20,33 @@ export default function QuizSection({ questions }: QuizSectionProps) {
   if (quizQuestions.length === 0) return null;
 
   const allAnswered = quizQuestions.every((_, i) => selected[i] !== undefined);
-  const score = quizQuestions.filter((q, i) => selected[i] === q.answer).length;
+  const score = quizQuestions.filter((q, i) => {
+    const answer = q.answer;
+    const selectedOpt = selected[i];
+    // Handle both letter answers (A, B, C, D) and full text answers
+    if (answer.length === 1 && /^[A-D]$/.test(answer)) {
+      // Answer is a letter, check if selected option index matches
+      const answerIndex = answer.charCodeAt(0) - 65; // A=0, B=1, C=2, D=3
+      const selectedIndex = q.options.indexOf(selectedOpt);
+      return selectedIndex === answerIndex;
+    }
+    // Answer is full text, compare directly
+    return selectedOpt === answer;
+  }).length;
 
   function getOptionStyle(qIndex: number, optionText: string) {
     const isSelected = selected[qIndex] === optionText;
-    const isCorrect = optionText === quizQuestions[qIndex].answer;
+    const answer = quizQuestions[qIndex].answer;
+    let isCorrect = false;
+    if (answer.length === 1 && /^[A-D]$/.test(answer)) {
+      // Answer is a letter, check if option index matches
+      const answerIndex = answer.charCodeAt(0) - 65;
+      const optionIndex = quizQuestions[qIndex].options.indexOf(optionText);
+      isCorrect = optionIndex === answerIndex;
+    } else {
+      // Answer is full text, compare directly
+      isCorrect = optionText === answer;
+    }
 
     if (!submitted) {
       // Before submit: highlight selected only
@@ -91,14 +113,34 @@ export default function QuizSection({ questions }: QuizSectionProps) {
             {/* Explanation after submit */}
             {submitted && (
               <div className="mt-3 text-xs text-gray-500 bg-gray-50 rounded-lg px-4 py-2">
-                {selected[i] === q.answer ? (
-                  <span className="text-green-600 font-medium">✓ Correct!</span>
-                ) : (
-                  <span className="text-red-500 font-medium">
-                    ✗ Incorrect — correct answer is{" "}
-                    <strong>{q.answer}</strong>
-                  </span>
-                )}
+                {(() => {
+                  const answer = q.answer;
+                  const selectedOpt = selected[i];
+                  let isCorrect = false;
+                  if (answer.length === 1 && /^[A-D]$/.test(answer)) {
+                    const answerIndex = answer.charCodeAt(0) - 65;
+                    const selectedIndex = q.options.indexOf(selectedOpt);
+                    isCorrect = selectedIndex === answerIndex;
+                  } else {
+                    isCorrect = selectedOpt === answer;
+                  }
+                  if (isCorrect) {
+                    return <span className="text-green-600 font-medium">✓ Correct!</span>;
+                  } else {
+                    // Find the correct option text to display
+                    let correctText = answer;
+                    if (answer.length === 1 && /^[A-D]$/.test(answer)) {
+                      const answerIndex = answer.charCodeAt(0) - 65;
+                      correctText = q.options[answerIndex] || answer;
+                    }
+                    return (
+                      <span className="text-red-500 font-medium">
+                        ✗ Incorrect — correct answer is{" "}
+                        <strong>{correctText}</strong>
+                      </span>
+                    );
+                  }
+                })()}
               </div>
             )}
           </div>
