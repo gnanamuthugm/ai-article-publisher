@@ -1,10 +1,9 @@
 import { Suspense } from 'react'
 import Link from 'next/link'
 import { getAllArticles, getAllCategories, searchArticles } from '@/lib/articles'
-import { SUPPORTED_LANGUAGES } from '@/lib/client-utils'
+import { isSupportedLanguage, type Language } from '@/lib/client-utils'
 import BlogCard from '@/components/BlogCard'
 import SearchBar from '@/components/SearchBar'
-import CategoryBadge from '@/components/CategoryBadge'
 import CategorySelector from '@/components/CategorySelector'
 
 interface BlogPageProps {
@@ -33,12 +32,12 @@ function BlogLoading() {
   )
 }
 
-function BlogContent({ lang, searchParams }: { lang: string; searchParams: { search?: string; category?: string } }) {
-  let articles = getAllArticles(lang as any)
+function BlogContent({ lang, searchParams }: { lang: Language; searchParams: { search?: string; category?: string } }) {
+  let articles = getAllArticles(lang)
   
   // Apply search filter
   if (searchParams.search) {
-    articles = searchArticles(searchParams.search, lang as any)
+    articles = searchArticles(searchParams.search, lang)
   }
   
   // Apply category filter
@@ -48,7 +47,7 @@ function BlogContent({ lang, searchParams }: { lang: string; searchParams: { sea
     )
   }
 
-  const categories = getAllCategories(lang as any)
+  const categories = getAllCategories(lang)
   const currentCategory = searchParams.category
 
   return (
@@ -71,7 +70,6 @@ function BlogContent({ lang, searchParams }: { lang: string; searchParams: { sea
               <CategorySelector 
                 categories={categories} 
                 currentCategory={currentCategory} 
-                lang={lang} 
               />
             </div>
           </div>
@@ -208,7 +206,7 @@ export default async function BlogPage({ params, searchParams }: BlogPageProps) 
   const resolvedSearchParams = await searchParams
 
   // Validate language
-  if (!SUPPORTED_LANGUAGES.includes(lang as any)) {
+  if (!isSupportedLanguage(lang)) {
     return null // Will be handled by error page
   }
 

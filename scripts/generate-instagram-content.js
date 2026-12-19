@@ -1,6 +1,3 @@
-const { GoogleGenAI } = require('@google/genai');
-require('dotenv').config({ path: '.env.local' });
-
 const MODEL = 'gemini-2.5-flash-lite-preview-06-17';
 
 // IT & Technology topics for Instagram
@@ -105,6 +102,9 @@ function getDailyTopic() {
 }
 
 async function generateInstagramContent(topic) {
+  const { default: dotenv } = await import('dotenv');
+  dotenv.config({ path: '.env.local' });
+  const { GoogleGenAI } = await import('@google/genai');
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error('GEMINI_API_KEY missing');
 

@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { SUPPORTED_LANGUAGES } from "@/lib/client-utils";
+import { isSupportedLanguage } from "@/lib/client-utils";
 import articlesData from "@/data/articles.json";
 import ArticleClient from "@/components/ArticleClient";
 
@@ -11,7 +11,7 @@ export async function generateStaticParams() {
   const langs = ["en", "ta", "hi", "te"];
   const params: { lang: string; slug: string }[] = [];
   for (const lang of langs) {
-    for (const article of articlesData as any[]) {
+    for (const article of articlesData) {
       params.push({ lang, slug: article.slug });
     }
   }
@@ -20,7 +20,7 @@ export async function generateStaticParams() {
 
 export async function generateMetadata({ params }: ArticlePageProps) {
   const { slug } = await params;
-  const article = (articlesData as any[]).find(a => a.slug === slug);
+  const article = articlesData.find((candidate) => candidate.slug === slug);
   if (!article) return { title: "Article Not Found" };
   return {
     title: `${article.title} | CCAIP Daily`,
@@ -36,9 +36,9 @@ export async function generateMetadata({ params }: ArticlePageProps) {
 export default async function ArticlePage({ params }: ArticlePageProps) {
   const { lang, slug } = await params;
 
-  if (!SUPPORTED_LANGUAGES.includes(lang as any)) notFound();
+  if (!isSupportedLanguage(lang)) notFound();
 
-  const article = (articlesData as any[]).find(a => a.slug === slug);
+  const article = articlesData.find((candidate) => candidate.slug === slug);
   if (!article) notFound();
 
   return <ArticleClient article={article} lang={lang} />;

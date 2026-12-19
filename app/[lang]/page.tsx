@@ -1,6 +1,7 @@
 import Link from "next/link";
+import Image from "next/image";
 import { redirect } from "next/navigation";
-import { SUPPORTED_LANGUAGES } from "@/lib/client-utils";
+import { isSupportedLanguage } from "@/lib/client-utils";
 import articlesData from "@/data/articles.json";
 
 interface HomePageProps {
@@ -42,11 +43,11 @@ export default async function HomePage({ params, searchParams }: HomePageProps) 
   const { lang } = await params;
   const { category } = await searchParams;
 
-  if (!SUPPORTED_LANGUAGES.includes(lang as any)) {
+  if (!isSupportedLanguage(lang)) {
     redirect("/en");
   }
 
-  const allArticles = articlesData as any[];
+  const allArticles = articlesData;
   const filtered =
     !category || category === "all"
       ? allArticles
@@ -72,9 +73,12 @@ export default async function HomePage({ params, searchParams }: HomePageProps) 
       {/* Author Banner — Download PDF → Interview Questions */}
       <section className="bg-white border-b border-gray-100">
         <div className="max-w-5xl mx-auto px-4 py-5 flex items-center gap-4">
-          <img
+          <Image
             src="/images/profile.png"
             alt="Gnanamuthu G"
+            width={56}
+            height={56}
+            loading="eager"
             className="w-14 h-14 rounded-full object-cover border-2 border-blue-100 flex-shrink-0"
           />
           <div className="flex-1 min-w-0">
@@ -138,13 +142,17 @@ export default async function HomePage({ params, searchParams }: HomePageProps) 
           </div>
         ) : (
           <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-            {filtered.map((article: any) => (
+            {filtered.map((article) => (
               <Link key={article.slug} href={`/${lang}/blog/${article.slug}`}>
                 <div className="bg-white rounded-2xl overflow-hidden shadow-sm hover:shadow-md transition-all border border-gray-100 h-full flex flex-col">
                   <div className="relative">
-                    <img
+                    <Image
                       src={article.image}
                       alt={article.title}
+                      width={720}
+                      height={352}
+                      unoptimized
+                      loading="eager"
                       className="w-full h-44 object-cover"
                     />
                     <span className={`absolute top-3 left-3 text-xs font-semibold px-2.5 py-1 rounded-full ${cardTagStyle(article.categoryColor)}`}>
@@ -160,9 +168,12 @@ export default async function HomePage({ params, searchParams }: HomePageProps) 
                       {article.summary}
                     </p>
                     <div className="flex items-center gap-2 mb-3">
-                      <img
+                      <Image
                         src="/images/profile.png"
                         alt="Gnanamuthu G"
+                        width={24}
+                        height={24}
+                        loading="eager"
                         className="w-6 h-6 rounded-full object-cover"
                       />
                       <span className="text-xs text-gray-500">Gnanamuthu G</span>

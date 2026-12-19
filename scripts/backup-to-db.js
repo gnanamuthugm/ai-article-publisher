@@ -3,9 +3,11 @@
 // Run once: node scripts/backup-to-db.js
 // ============================================================
 
-const fs = require('fs');
-const path = require('path');
-require('dotenv').config({ path: '.env.local' });
+async function bootstrap() {
+const { default: fs } = await import('node:fs');
+const { default: path } = await import('node:path');
+const { default: dotenv } = await import('dotenv');
+dotenv.config({ path: '.env.local' });
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const SUPABASE_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -43,8 +45,11 @@ async function main() {
   try {
     articles = JSON.parse(fs.readFileSync(articlesPath, 'utf8'));
     console.log(`📚 Found ${articles.length} articles to backup\n`);
-  } catch (e) {
-    console.log('⚠️  articles.json not found or empty');
+  } catch (error) {
+    console.log(
+      '⚠️  articles.json not found or empty:',
+      error instanceof Error ? error.message : error
+    );
   }
 
   let articleOk = 0;
@@ -92,8 +97,11 @@ async function main() {
   try {
     posts = JSON.parse(fs.readFileSync(linkedinPath, 'utf8'));
     console.log(`\n📣 Found ${posts.length} LinkedIn posts to backup\n`);
-  } catch (e) {
-    console.log('\n⚠️  linkedin-posts.json not found or empty');
+  } catch (error) {
+    console.log(
+      '\n⚠️  linkedin-posts.json not found or empty:',
+      error instanceof Error ? error.message : error
+    );
   }
 
   let postOk = 0;
@@ -120,4 +128,10 @@ async function main() {
 main().catch(err => {
   console.error('❌ Fatal:', err.message);
   process.exit(1);
+});
+}
+
+bootstrap().catch((error) => {
+  console.error('Failed to initialize database backup:', error);
+  process.exitCode = 1;
 });

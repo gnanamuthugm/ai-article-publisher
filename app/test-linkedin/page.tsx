@@ -1,33 +1,30 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useSyncExternalStore } from 'react';
 import LinkedInLoginButton from '@/components/LinkedInLoginButton';
 import LinkedInConfigStatus from '@/components/LinkedInConfigStatus';
 
+function subscribeToClient() {
+  return () => {};
+}
+
 export default function TestLinkedInPage() {
-  const [isClient, setIsClient] = useState(false);
+  const isClient = useSyncExternalStore(subscribeToClient, () => true, () => false);
   const [authUrl, setAuthUrl] = useState<string>('');
   const [error, setError] = useState<string>('');
 
   useEffect(() => {
-    setIsClient(true);
-    
     // Only try to generate auth URL on client side
-    try {
-      // Import dynamically to avoid build-time error
-      import('@/lib/linkedin').then(({ getLinkedInAuthUrl }) => {
-        try {
-          const url = getLinkedInAuthUrl();
-          setAuthUrl(url);
-        } catch (err) {
-          setError(err instanceof Error ? err.message : 'Failed to generate auth URL');
-        }
-      }).catch(() => {
-        setError('LinkedIn module not available');
-      });
-    } catch (err) {
-      setError('Failed to load LinkedIn module');
-    }
+    import('@/lib/linkedin').then(({ getLinkedInAuthUrl }) => {
+      try {
+        const url = getLinkedInAuthUrl();
+        setAuthUrl(url);
+      } catch (error) {
+        setError(error instanceof Error ? error.message : 'Failed to generate auth URL');
+      }
+    }).catch(() => {
+      setError('LinkedIn module not available');
+    });
   }, []);
 
   // Show loading state during SSR/hydration
@@ -69,7 +66,7 @@ export default function TestLinkedInPage() {
                 <ol className="text-sm text-blue-700 space-y-1 list-decimal list-inside">
                   <li>Click the LinkedIn login button above</li>
                   <li>Authorize the application on LinkedIn</li>
-                  <li>You'll be redirected to the callback URL</li>
+                  <li>You&apos;ll be redirected to the callback URL</li>
                   <li>Check the response in your browser console</li>
                 </ol>
               </div>

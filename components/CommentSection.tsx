@@ -1,5 +1,10 @@
 "use client";
-import { useState, useEffect } from "react";
+import {
+  useState,
+  useEffect,
+  useCallback,
+  useSyncExternalStore,
+} from "react";
 import { createClient } from "@supabase/supabase-js";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
@@ -12,23 +17,25 @@ interface Comment {
   created_at: string;
 }
 
+function subscribeToClient() {
+  return () => {};
+}
+
 export default function CommentSection({ articleId }: { articleId: string }) {
+  const isClient = useSyncExternalStore(subscribeToClient, () => true, () => false);
   const [comments, setComments] = useState<Comment[]>([]);
   const [name, setName] = useState("");
   const [text, setText] = useState("");
   const [loading, setLoading] = useState(false);
   const [submitted, setSubmitted] = useState(false);
-  const [supabaseReady, setSupabaseReady] = useState(false);
+  const supabaseReady = isClient && !!(
+    supabaseUrl &&
+    supabaseKey &&
+    supabaseUrl !== "undefined"
+  );
 
-  useEffect(() => {
-    if (supabaseUrl && supabaseKey && supabaseUrl !== "undefined") {
-      setSupabaseReady(true);
-      fetchComments();
-    }
-  }, []);
-
-  const fetchComments = async () => {
-    if (!supabaseUrl || supabaseUrl === "undefined") return;
+  const fetchComments = useCallback(async (): Promise<Comment[] | null> => {
+    if (!supabaseUrl || supabaseUrl === "undefined") return null;
     try {
       const supabase = createClient(supabaseUrl, supabaseKey);
       const { data } = await supabase
@@ -36,9 +43,22 @@ export default function CommentSection({ articleId }: { articleId: string }) {
         .select("*")
         .eq("article_id", articleId)
         .order("created_at", { ascending: false });
+      return data;
+    } catch (error: unknown) {
+      console.error(
+        "Failed to fetch comments:",
+        error instanceof Error ? error.message : error
+      );
+      return null;
+    }
+  }, [articleId]);
+
+  useEffect(() => {
+    if (!supabaseReady) return;
+    void fetchComments().then((data) => {
       if (data) setComments(data);
-    } catch (e) {}
-  };
+    });
+  }, [fetchComments, supabaseReady]);
 
   const handleSubmit = async () => {
     if (!name.trim() || !text.trim()) return;
@@ -56,7 +76,9 @@ export default function CommentSection({ articleId }: { articleId: string }) {
         setSubmitted(true);
         setTimeout(() => setSubmitted(false), 3000);
       }
-    } catch (e) {}
+    } catch (error) {
+      console.error("Failed to submit comment:", error);
+    }
     setLoading(false);
   };
 

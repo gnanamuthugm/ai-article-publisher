@@ -1,7 +1,9 @@
-const fs = require('fs');
-const path = require('path');
-const { GoogleGenAI } = require('@google/genai');
-require('dotenv').config({ path: '.env.local' });
+async function bootstrap() {
+const { default: fs } = await import('node:fs');
+const { default: path } = await import('node:path');
+const { GoogleGenAI } = await import('@google/genai');
+const { default: dotenv } = await import('dotenv');
+dotenv.config({ path: '.env.local' });
 
 const MODEL = 'gemini-2.5-flash-preview-04-17'; // Free tier: higher quota than 2.0-flash
 
@@ -348,4 +350,10 @@ main().catch(err => {
   console.log(`⚠️  LinkedIn script error: ${err.message}`);
   console.log('⏭️  Workflow continuing safely.');
   process.exit(0);
+});
+}
+
+bootstrap().catch((error) => {
+  console.error('Failed to initialize LinkedIn publisher:', error);
+  process.exitCode = 1;
 });

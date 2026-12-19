@@ -5,10 +5,9 @@ import { useRouter, usePathname } from 'next/navigation'
 interface CategorySelectorProps {
   categories: string[]
   currentCategory?: string
-  lang: string
 }
 
-export default function CategorySelector({ categories, currentCategory, lang }: CategorySelectorProps) {
+export default function CategorySelector({ categories, currentCategory }: CategorySelectorProps) {
   const router = useRouter()
   const pathname = usePathname()
 

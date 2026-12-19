@@ -1,7 +1,9 @@
-const fs = require('fs');
-const path = require('path');
-const { GoogleGenAI } = require("@google/genai");
-require('dotenv').config({ path: '.env.local' });
+async function bootstrap() {
+const { default: fs } = await import('node:fs');
+const { default: path } = await import('node:path');
+const { GoogleGenAI } = await import("@google/genai");
+const { default: dotenv } = await import('dotenv');
+dotenv.config({ path: '.env.local' });
 
 // ============================================================
 // FULLY AUTOMATED DAILY CCAIP ARTICLE GENERATOR
@@ -428,4 +430,10 @@ async function main() {
 main().catch(err => {
   console.error('\u274c Fatal error:', err.message);
   process.exit(1);
+});
+}
+
+bootstrap().catch((error) => {
+  console.error('Failed to initialize CCAIP article generator:', error);
+  process.exitCode = 1;
 });

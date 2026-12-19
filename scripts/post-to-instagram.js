@@ -15,12 +15,15 @@
  *   UNSPLASH_ACCESS_KEY     — Already in .env.local
  */
 
-const fs = require('fs');
-const path = require('path');
-const { createCanvas, registerFont } = require('canvas');
-require('dotenv').config({ path: '.env.local' });
-
-const { generateInstagramContent, fetchUnsplashImage, getDailyTopic, getISTDate } = require('./generate-instagram-content');
+async function bootstrap() {
+const { default: fs } = await import('node:fs');
+const { default: path } = await import('node:path');
+const canvasModule = await import('canvas');
+const { createCanvas } = canvasModule.default ?? canvasModule;
+const { default: dotenv } = await import('dotenv');
+dotenv.config({ path: '.env.local' });
+const instagramContentModule = await import('./generate-instagram-content.js');
+const { generateInstagramContent, getDailyTopic, getISTDate } = instagramContentModule.default;
 
 const INSTAGRAM_ACCESS_TOKEN = process.env.INSTAGRAM_ACCESS_TOKEN;
 const INSTAGRAM_USER_ID = process.env.INSTAGRAM_USER_ID;
@@ -541,4 +544,10 @@ main().catch(err => {
   console.error(`❌ Instagram script error: ${err.message}`);
   console.log('⏭️  Workflow continuing safely.');
   process.exit(0);
+});
+}
+
+bootstrap().catch((error) => {
+  console.error('Failed to initialize Instagram publisher:', error);
+  process.exitCode = 1;
 });

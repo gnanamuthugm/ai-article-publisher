@@ -1,8 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { useRouter, useSearchParams } from 'next/navigation'
-import { slugify } from '@/lib/client-utils'
+import { useRouter } from 'next/navigation'
 
 interface SearchBarProps {
   placeholder?: string

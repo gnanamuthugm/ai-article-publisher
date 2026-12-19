@@ -1,6 +1,10 @@
 export const SUPPORTED_LANGUAGES = ['en', 'ta', 'hi', 'te'] as const
 export type Language = typeof SUPPORTED_LANGUAGES[number]
 
+export function isSupportedLanguage(language: string): language is Language {
+  return SUPPORTED_LANGUAGES.some((supportedLanguage) => supportedLanguage === language)
+}
+
 export const LANGUAGE_NAMES: Record<Language, string> = {
   en: 'English',
   ta: 'Tamil',

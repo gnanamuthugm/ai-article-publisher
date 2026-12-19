@@ -1,7 +1,9 @@
-const fs = require('fs');
-const path = require('path');
-const { GoogleGenAI } = require("@google/genai");
-require('dotenv').config({ path: '.env.local' });
+async function bootstrap() {
+const { default: fs } = await import('node:fs');
+const { default: path } = await import('node:path');
+const { GoogleGenAI } = await import("@google/genai");
+const { default: dotenv } = await import('dotenv');
+dotenv.config({ path: '.env.local' });
 
 // ============================================================
 // CCAIP Daily Article Generator
@@ -140,14 +142,6 @@ const CONFIG = {
   usedImagesPath: path.join(process.cwd(), 'data', 'used-images.json'),
   model: 'gemini-2.5-flash',
 };
-
-// ── Pick today's topic (cycles through the list by day-of-year) ──
-function getTodaysTopic() {
-  const start = new Date('2026-01-01');
-  const today = new Date();
-  const dayIndex = Math.floor((today - start) / (1000 * 60 * 60 * 24));
-  return CCAIP_TOPICS[dayIndex % CCAIP_TOPICS.length];
-}
 
 // ─────────────────────────────────────────────────────────────
 // FIX 3: Used image tracker — load / save / check
@@ -481,4 +475,10 @@ async function main() {
 main().catch(err => {
   console.error('❌ Fatal error:', err.message);
   process.exit(1);
+});
+}
+
+bootstrap().catch((error) => {
+  console.error('Failed to initialize article generator:', error);
+  process.exitCode = 1;
 });

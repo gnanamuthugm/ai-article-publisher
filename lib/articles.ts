@@ -1,7 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import matter from 'gray-matter'
-import { Language, generateExcerpt } from '@/lib/client-utils'
+import { Language } from '@/lib/client-utils'
 
 export interface Article {
   slug: string
@@ -77,7 +77,17 @@ export function getAllArticles(lang: Language): ArticleListItem[] {
   const articles = slugs
     .map(slug => getArticleBySlug(slug, lang))
     .filter((article): article is Article => article !== null)
-    .map(({ content, ...article }) => article) // Exclude content from list view
+    .map(({ slug, title, description, author, publishedAt, category, tags, language, readingTime }) => ({
+      slug,
+      title,
+      description,
+      author,
+      publishedAt,
+      category,
+      tags,
+      language,
+      readingTime,
+    }))
     .sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime())
   
   return articles

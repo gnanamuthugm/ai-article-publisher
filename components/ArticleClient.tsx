@@ -1,6 +1,7 @@
 "use client";
 import { useState, useEffect } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import LanguageSwitcher from "@/components/LanguageSwitcher";
 import QuizSection from "@/components/QuizSection";
 import { createClient } from "@supabase/supabase-js";
@@ -19,7 +20,13 @@ interface Article {
   keyPoints: string[];
   image: string;
   tags: string[];
-  quiz: any[];
+  quiz: QuizQuestion[];
+}
+
+interface QuizQuestion {
+  question: string;
+  options: string[];
+  answer: string;
 }
 
 function getCategoryStyle(color: string) {
@@ -32,82 +39,13 @@ function getCategoryStyle(color: string) {
   return styles[color] || "bg-gray-100 text-gray-700";
 }
 
-// ── Download Article as .txt in current language ─────────────
-function downloadArticleTxt(article: Article, currentContent: string) {
-  const stripHtml = (html: string) =>
-    html
-      .replace(/<h2[^>]*>(.*?)<\/h2>/gi, '\n\n== $1 ==\n')
-      .replace(/<h3[^>]*>(.*?)<\/h3>/gi, '\n-- $1 --\n')
-      .replace(/<li[^>]*>(.*?)<\/li>/gi, '  • $1\n')
-      .replace(/<p[^>]*>(.*?)<\/p>/gi, '$1\n\n')
-      .replace(/<strong[^>]*>(.*?)<\/strong>/gi, '$1')
-      .replace(/<[^>]+>/g, '')
-      .replace(/&amp;/g, '&')
-      .replace(/&lt;/g, '<')
-      .replace(/&gt;/g, '>')
-      .replace(/&quot;/g, '"')
-      .replace(/&#39;/g, "'")
-      .replace(/\n{3,}/g, '\n\n')
-      .trim();
-
-  const content = [
-    article.title,
-    '='.repeat(article.title.length),
-    '',
-    `Date: ${article.date} | Category: ${article.categoryName}`,
-    '',
-    '📌 Summary:',
-    article.summary,
-    '',
-    '─'.repeat(60),
-    '',
-    stripHtml(currentContent),
-    '',
-    '─'.repeat(60),
-    '',
-    '🌍 Real-World Example:',
-    article.realWorldExample || '',
-    '',
-    '⭐ Key Takeaways:',
-    ...(article.keyPoints?.map((p, i) => `${i + 1}. ${p}`) || []),
-    '',
-    '─'.repeat(60),
-    '',
-    '❓ Quiz Questions:',
-    ...(article.quiz?.flatMap((q: any, i: number) => [
-      `Q${i + 1}: ${q.question}`,
-      ...q.options.map((o: string) => `  ${o.startsWith(q.answer) ? '✓ ' : '  '}${o}`),
-      '',
-    ]) || []),
-    '─'.repeat(60),
-    '',
-    'Gnanamuthu G — AI & Contact Center Expert',
-    'LinkedIn: https://www.linkedin.com/in/gnanamuthugm',
-    'Portfolio: https://gnanamuthugm.github.io/portfolio',
-    'Interview Questions: https://topmate.io/gnanamuthugm',
-  ].join('\n');
-
-  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${article.slug}.txt`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-}
-
 // ── PDF Download — jsPDF + html2canvas → true .pdf file ──
 async function downloadArticlePDF(article: Article, currentContent: string) {
   const { default: jsPDF } = await import('jspdf');
   const { default: html2canvas } = await import('html2canvas');
 
-  const stripHtml = (html: string) =>
-    html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-
   const quizHtml = article.quiz?.length
-    ? article.quiz.map((q: any, i: number) => `
+    ? article.quiz.map((q, i) => `
         <div style="margin-bottom:20px;padding:14px 16px;background:#f8f9ff;border-left:4px solid #3b82f6;border-radius:6px;page-break-inside:avoid;">
           <p style="font-weight:700;color:#1e3a8a;margin:0 0 10px 0;font-size:14px;">Q${i + 1}: ${q.question}</p>
           ${q.options.map((opt: string) => `
@@ -337,7 +275,6 @@ async function downloadArticlePDF(article: Article, currentContent: string) {
 
   document.body.removeChild(container);
 
-  const imgData = canvas.toDataURL('image/jpeg', 0.95);
   const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
 
   const pageW = pdf.internal.pageSize.getWidth();
@@ -391,7 +328,9 @@ export default function ArticleClient({ article, lang }: { article: Article; lan
         await supabase.rpc('increment_article_views', { article_slug: article.slug });
         const { data } = await supabase.from('article_views').select('view_count').eq('article_id', article.slug).single();
         if (data) setVisitCount(data.view_count);
-      } catch (_e) {}
+      } catch (error) {
+        console.error("Failed to track article view:", error);
+      }
     }
     trackVisit();
   }, [article.slug]);
@@ -420,7 +359,16 @@ export default function ArticleClient({ article, lang }: { article: Article; lan
 
       <main className="max-w-3xl mx-auto px-4 py-8">
         {article.image && (
-          <img src={article.image} alt={article.title} className="w-full rounded-2xl mb-6 shadow-sm object-contain" />
+          <Image
+            src={article.image}
+            alt={article.title}
+            width={1080}
+            height={720}
+            sizes="100vw"
+            unoptimized
+            loading="eager"
+            className="w-full h-auto rounded-2xl mb-6 shadow-sm object-contain"
+          />
         )}
 
         <div className="flex items-center gap-2 mb-3 flex-wrap">
@@ -469,7 +417,7 @@ export default function ArticleClient({ article, lang }: { article: Article; lan
         <div className="mb-8 p-6 bg-white rounded-2xl border border-gray-100 shadow-sm">
           <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-4">About the Author</p>
           <div className="flex items-start gap-4">
-            <img src="/images/profile.png" alt="Gnanamuthu G" className="w-16 h-16 rounded-full object-cover border-2 border-blue-100 flex-shrink-0" />
+            <Image src="/images/profile.png" alt="Gnanamuthu G" width={64} height={64} loading="eager" className="w-16 h-16 rounded-full object-cover border-2 border-blue-100 flex-shrink-0" />
             <div>
               <p className="font-bold text-gray-900 text-base">Gnanamuthu G</p>
               <p className="text-gray-500 text-sm mt-1 leading-relaxed">

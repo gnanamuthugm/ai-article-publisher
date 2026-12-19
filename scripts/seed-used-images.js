@@ -10,8 +10,9 @@
  *   node scripts/seed-used-images.js
  */
 
-const fs = require('fs');
-const path = require('path');
+async function bootstrap() {
+const { default: fs } = await import('node:fs');
+const { default: path } = await import('node:path');
 
 const ARTICLES_PATH = path.join(process.cwd(), 'data', 'articles.json');
 const USED_IMAGES_PATH = path.join(process.cwd(), 'data', 'used-images.json');
@@ -85,3 +86,9 @@ function main() {
 }
 
 main();
+}
+
+bootstrap().catch((error) => {
+  console.error('Failed to initialize used-image seeder:', error);
+  process.exitCode = 1;
+});

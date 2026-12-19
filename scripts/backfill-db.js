@@ -1,3 +1,4 @@
+async function bootstrap() {
 'use strict';
 /**
  * backfill-db.js
@@ -13,9 +14,10 @@
  * ──────────────────────────────────────────────────────────────
  */
 
-require('dotenv').config({ path: '.env.local' });
-const fs   = require('fs');
-const path = require('path');
+const { default: dotenv } = await import('dotenv');
+dotenv.config({ path: '.env.local' });
+const { default: fs } = await import('node:fs');
+const { default: path } = await import('node:path');
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const SUPABASE_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -129,4 +131,10 @@ async function main() {
 main().catch(err => {
   console.error('❌  Backfill error:', err.message);
   process.exit(1);
+});
+}
+
+bootstrap().catch((error) => {
+  console.error('Failed to initialize database backfill:', error);
+  process.exitCode = 1;
 });

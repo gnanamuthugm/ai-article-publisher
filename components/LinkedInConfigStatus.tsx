@@ -1,14 +1,9 @@
 'use client';
 
-import { useEffect, useState } from 'react';
 import { getLinkedInConfigStatus } from '@/lib/linkedin';
 
 export default function LinkedInConfigStatus() {
-  const [config, setConfig] = useState(getLinkedInConfigStatus());
-
-  useEffect(() => {
-    setConfig(getLinkedInConfigStatus());
-  }, []);
+  const config = getLinkedInConfigStatus();
 
   const isDevelopment = process.env.NODE_ENV === 'development';
 

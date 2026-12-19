@@ -1,5 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 
+function isTranslationSegment(item: unknown): item is [string, ...unknown[]] {
+  return Array.isArray(item) && typeof item[0] === "string";
+}
+
+function isUnknownArray(value: unknown): value is unknown[] {
+  return Array.isArray(value);
+}
+
+function getErrorMessage(error: unknown, fallback: string): string {
+  return error instanceof Error ? error.message : fallback;
+}
+
 // Free translation using Google Translate (no API key needed)
 // Uses the unofficial Google Translate endpoint
 async function translateWithGoogle(text: string, targetLang: string): Promise<string> {
@@ -13,14 +25,14 @@ async function translateWithGoogle(text: string, targetLang: string): Promise<st
   
   if (!res.ok) throw new Error(`Translation failed: ${res.status}`);
   
-  const data = await res.json();
+  const data: unknown = await res.json();
   
   // Google Translate returns nested arrays — flatten and join
   let translated = '';
-  if (Array.isArray(data) && Array.isArray(data[0])) {
+  if (isUnknownArray(data) && isUnknownArray(data[0])) {
     translated = data[0]
-      .filter((item: any) => item && item[0])
-      .map((item: any) => item[0])
+      .filter(isTranslationSegment)
+      .map(([text]) => text)
       .join('');
   }
   
@@ -94,10 +106,10 @@ export async function POST(req: NextRequest) {
     const translated = await translateHTML(content, targetLang);
     return NextResponse.json({ translated });
 
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Translation error:", error);
     return NextResponse.json(
-      { error: error.message || "Translation failed" },
+      { error: getErrorMessage(error, "Translation failed") },
       { status: 500 }
     );
   }

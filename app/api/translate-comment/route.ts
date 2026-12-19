@@ -29,8 +29,11 @@ Comment: "${comment}"`;
 
     const translated = response.text ?? comment;
     return NextResponse.json({ translated: translated.trim() });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Comment translate error:", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json(
+      { error: error instanceof Error ? error.message : "Translation failed" },
+      { status: 500 }
+    );
   }
 }

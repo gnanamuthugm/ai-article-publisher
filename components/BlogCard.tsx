@@ -1,10 +1,11 @@
 import Link from 'next/link'
 import { formatDate, truncateText } from '@/lib/client-utils'
+import type { Language } from '@/lib/client-utils'
 import { ArticleListItem } from '@/lib/articles'
 
 interface BlogCardProps {
   article: ArticleListItem
-  lang: string
+  lang: Language
 }
 
 export default function BlogCard({ article, lang }: BlogCardProps) {
@@ -16,7 +17,7 @@ export default function BlogCard({ article, lang }: BlogCardProps) {
             {article.category}
           </span>
           <span className="text-sm text-gray-500">
-            {formatDate(article.publishedAt, lang as any)}
+            {formatDate(article.publishedAt, lang)}
           </span>
         </div>
         

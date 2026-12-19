@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback, useSyncExternalStore } from "react";
 import { createClient } from "@supabase/supabase-js";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
@@ -36,11 +36,47 @@ function getInitial(name: string) {
 
 // ── LocalStorage helpers — track which comments THIS browser posted ──
 const STORAGE_KEY = "my_comment_ids";
+const STORAGE_CHANGE_EVENT = "my-comment-ids-changed";
 
 function getMyCommentIds(): Set<string> {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    return new Set(raw ? JSON.parse(raw) : []);
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    return new Set(
+      Array.isArray(parsed)
+        ? parsed.filter((id): id is string => typeof id === "string")
+        : []
+    );
+  } catch {
+    return new Set();
+  }
+}
+
+function subscribeToMyCommentIds(onStoreChange: () => void) {
+  window.addEventListener("storage", onStoreChange);
+  window.addEventListener(STORAGE_CHANGE_EVENT, onStoreChange);
+  return () => {
+    window.removeEventListener("storage", onStoreChange);
+    window.removeEventListener(STORAGE_CHANGE_EVENT, onStoreChange);
+  };
+}
+
+function getMyCommentIdsSnapshot() {
+  return localStorage.getItem(STORAGE_KEY) ?? "";
+}
+
+function getServerMyCommentIdsSnapshot() {
+  return "";
+}
+
+function getMyCommentIdsFromSnapshot(snapshot: string): Set<string> {
+  try {
+    const parsed: unknown = snapshot ? JSON.parse(snapshot) : [];
+    return new Set(
+      Array.isArray(parsed)
+        ? parsed.filter((id): id is string => typeof id === "string")
+        : []
+    );
   } catch {
     return new Set();
   }
@@ -51,6 +87,7 @@ function addMyCommentId(id: string) {
     const ids = getMyCommentIds();
     ids.add(id);
     localStorage.setItem(STORAGE_KEY, JSON.stringify([...ids]));
+    window.dispatchEvent(new Event(STORAGE_CHANGE_EVENT));
   } catch {}
 }
 
@@ -59,6 +96,7 @@ function removeMyCommentId(id: string) {
     const ids = getMyCommentIds();
     ids.delete(id);
     localStorage.setItem(STORAGE_KEY, JSON.stringify([...ids]));
+    window.dispatchEvent(new Event(STORAGE_CHANGE_EVENT));
   } catch {}
 }
 
@@ -171,11 +209,21 @@ function CommentCard({
 
 // ── Main Comments Section ──
 export default function CommentsSection({ articleSlug, className = "" }: CommentsSectionProps) {
+  const supabaseReady = !!(
+    supabaseUrl && supabaseKey &&
+    supabaseUrl !== "undefined" && supabaseUrl.startsWith("https://")
+  );
   const [comments, setComments] = useState<Comment[]>([]);
-  const [myCommentIds, setMyCommentIds] = useState<Set<string>>(new Set());
+  const myCommentIdsSnapshot = useSyncExternalStore(
+    subscribeToMyCommentIds,
+    getMyCommentIdsSnapshot,
+    getServerMyCommentIdsSnapshot
+  );
+  const myCommentIds = getMyCommentIdsFromSnapshot(myCommentIdsSnapshot);
   const [name, setName] = useState("");
   const [text, setText] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [loadedSlug, setLoadedSlug] = useState<string | null>(null);
+  const loading = supabaseReady && loadedSlug !== articleSlug;
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
@@ -189,37 +237,35 @@ export default function CommentsSection({ articleSlug, className = "" }: Comment
   const [deletingComment, setDeletingComment] = useState<Comment | null>(null);
   const [deleting, setDeleting] = useState(false);
 
-  const supabaseReady = !!(
-    supabaseUrl && supabaseKey &&
-    supabaseUrl !== "undefined" && supabaseUrl.startsWith("https://")
-  );
+  const fetchComments = useCallback(async (): Promise<Comment[] | null> => {
+    const { data, error } = await getSupabase()
+      .from("comments")
+      .select("id, article_id, name, comment, created_at, updated_at")
+      .eq("article_id", articleSlug)
+      .order("created_at", { ascending: false });
 
-  // Load localStorage on mount (client only)
-  useEffect(() => {
-    setMyCommentIds(getMyCommentIds());
-  }, []);
+    if (error) {
+      console.error("Supabase fetch error:", error.message);
+      return null;
+    }
 
-  useEffect(() => {
-    if (supabaseReady) fetchComments();
-    else setLoading(false);
+    return data;
   }, [articleSlug]);
 
-  async function fetchComments() {
-    setLoading(true);
-    try {
-      const { data, error } = await getSupabase()
-        .from("comments")
-        .select("id, article_id, name, comment, created_at, updated_at")
-        .eq("article_id", articleSlug)
-        .order("created_at", { ascending: false });
-
-      if (error) console.error("Supabase fetch error:", error.message);
-      else if (data) setComments(data);
-    } catch (e: any) {
-      console.error("fetchComments exception:", e.message);
-    }
-    setLoading(false);
-  }
+  useEffect(() => {
+    if (!supabaseReady) return;
+    void fetchComments()
+      .then((data) => {
+        if (data) setComments(data);
+      })
+      .catch((error: unknown) => {
+        console.error(
+          "fetchComments exception:",
+          error instanceof Error ? error.message : error
+        );
+      })
+      .finally(() => setLoadedSlug(articleSlug));
+  }, [articleSlug, fetchComments, supabaseReady]);
 
   async function handleSubmit() {
     if (!name.trim() || !text.trim()) return;
@@ -237,14 +283,14 @@ export default function CommentsSection({ articleSlug, className = "" }: Comment
       } else if (data) {
         // Save this comment's ID to localStorage — marks it as "mine"
         addMyCommentId(data.id);
-        setMyCommentIds(getMyCommentIds());
 
         setComments(prev => [data, ...prev]);
         setText("");
         setSuccessMsg("✅ Comment posted!");
         setTimeout(() => setSuccessMsg(""), 3000);
       }
-    } catch (e: any) {
+    } catch (error: unknown) {
+      console.error("Comment submission exception:", error);
       setSubmitError("Something went wrong. Please try again.");
     }
     setSubmitting(false);
@@ -291,8 +337,11 @@ export default function CommentsSection({ articleSlug, className = "" }: Comment
         setComments(prev => prev.map(c => c.id === editingComment.id ? data : c));
         cancelEdit();
       }
-    } catch (e: any) {
-      console.error("edit exception:", e.message);
+    } catch (error: unknown) {
+      console.error(
+        "edit exception:",
+        error instanceof Error ? error.message : error
+      );
     }
     setEditSaving(false);
   }
@@ -331,13 +380,15 @@ export default function CommentsSection({ articleSlug, className = "" }: Comment
       if (!error) {
         // Remove from localStorage
         removeMyCommentId(deletingComment.id);
-        setMyCommentIds(getMyCommentIds());
 
         setComments(prev => prev.filter(c => c.id !== deletingComment.id));
         cancelDelete();
       }
-    } catch (e: any) {
-      console.error("delete exception:", e.message);
+    } catch (error: unknown) {
+      console.error(
+        "delete exception:",
+        error instanceof Error ? error.message : error
+      );
     }
     setDeleting(false);
   }

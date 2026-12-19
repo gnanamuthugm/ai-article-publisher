@@ -1,10 +1,11 @@
 import Link from "next/link";
+import Image from "next/image";
 import articles from "@/data/articles.json";
 import QuizSection from "@/components/QuizSection";
 import CommentSection from "@/components/CommentSection";
 
 export async function generateStaticParams() {
-  return (articles as any[]).map((a) => ({ slug: a.slug }));
+  return articles.map((article) => ({ slug: article.slug }));
 }
 
 export default async function ArticlePage({
@@ -13,7 +14,7 @@ export default async function ArticlePage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
-  const article = (articles as any[]).find((a) => a.slug === slug);
+  const article = articles.find((candidate) => candidate.slug === slug);
 
   if (!article) {
     return (
@@ -40,9 +41,13 @@ export default async function ArticlePage({
 
       <main className="max-w-3xl mx-auto px-4 py-8">
         {/* Hero Image */}
-        <img
+        <Image
           src={article.image}
           alt={article.title}
+          width={1200}
+          height={512}
+          unoptimized
+          loading="eager"
           className="w-full h-64 object-cover rounded-2xl mb-6 shadow-sm"
         />
 

@@ -1,10 +1,10 @@
 import Link from 'next/link'
-import { formatDate, truncateText } from '@/lib/client-utils'
+import { formatDate, type Language } from '@/lib/client-utils'
 import { ArticleListItem } from '@/lib/articles'
 
 interface RelatedPostsProps {
   posts: ArticleListItem[]
-  lang: string
+  lang: Language
   className?: string
 }
 
@@ -25,7 +25,7 @@ export default function RelatedPosts({ posts, lang, className = '' }: RelatedPos
                 {post.category}
               </span>
               <span className="text-xs text-gray-500">
-                {formatDate(post.publishedAt, lang as any)}
+                {formatDate(post.publishedAt, lang)}
               </span>
             </div>
             

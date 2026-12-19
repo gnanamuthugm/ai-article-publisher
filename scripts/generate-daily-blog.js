@@ -1,8 +1,10 @@
+async function bootstrap() {
 'use strict';
-const fs   = require('fs');
-const path = require('path');
-const { GoogleGenAI } = require('@google/genai');
-require('dotenv').config({ path: '.env.local' });
+const { default: fs } = await import('node:fs');
+const { default: path } = await import('node:path');
+const { GoogleGenAI } = await import('@google/genai');
+const { default: dotenv } = await import('dotenv');
+dotenv.config({ path: '.env.local' });
 
 // ============================================================
 // CCAIP Daily Blog Generator — Production
@@ -297,12 +299,6 @@ function getCurrentCategory() {
     if (ym >= CATEGORY_SCHEDULE[i].startMonth) return CATEGORY_SCHEDULE[i];
   }
   return CATEGORY_SCHEDULE[0];
-}
-
-function getTodaysTopic(categoryId) {
-  const topics = TOPICS[categoryId];
-  const dayOfMonth = new Date().getDate() - 1;
-  return topics[dayOfMonth % topics.length];
 }
 
 function createSlug(text) {
@@ -615,4 +611,10 @@ main().catch(err => {
   console.log(`⚠️  Unexpected error: ${err.message}`);
   console.log(`⏭️  Workflow continuing safely.`);
   process.exit(0);
+});
+}
+
+bootstrap().catch((error) => {
+  console.error('Failed to initialize daily blog generator:', error);
+  process.exitCode = 1;
 });
