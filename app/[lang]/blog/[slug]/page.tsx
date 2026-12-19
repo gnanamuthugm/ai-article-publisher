@@ -7,6 +7,9 @@ interface ArticlePageProps {
   params: Promise<{ lang: string; slug: string }>;
 }
 
+// Enable dynamic params to allow newly added articles to be accessible
+export const dynamicParams = true;
+
 export async function generateStaticParams() {
   const langs = ["en", "ta", "hi", "te"];
   const params: { lang: string; slug: string }[] = [];
