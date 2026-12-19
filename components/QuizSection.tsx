@@ -22,9 +22,9 @@ export default function QuizSection({ questions }: QuizSectionProps) {
   const allAnswered = quizQuestions.every((_, i) => selected[i] !== undefined);
   const score = quizQuestions.filter((q, i) => selected[i] === q.answer).length;
 
-  function getOptionStyle(qIndex: number, optionLetter: string) {
-    const isSelected = selected[qIndex] === optionLetter;
-    const isCorrect = optionLetter === quizQuestions[qIndex].answer;
+  function getOptionStyle(qIndex: number, optionText: string) {
+    const isSelected = selected[qIndex] === optionText;
+    const isCorrect = optionText === quizQuestions[qIndex].answer;
 
     if (!submitted) {
       // Before submit: highlight selected only
@@ -77,10 +77,10 @@ export default function QuizSection({ questions }: QuizSectionProps) {
                     disabled={submitted}
                     onClick={() => {
                       if (!submitted) {
-                        setSelected((prev) => ({ ...prev, [i]: letter }));
+                        setSelected((prev) => ({ ...prev, [i]: opt }));
                       }
                     }}
-                    className={`text-left px-4 py-3 rounded-xl text-sm transition-all ${getOptionStyle(i, letter)}`}
+                    className={`text-left px-4 py-3 rounded-xl text-sm transition-all ${getOptionStyle(i, opt)}`}
                   >
                     <span className="font-semibold mr-2">{letter}.</span>{opt}
                   </button>
