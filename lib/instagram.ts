@@ -135,21 +135,20 @@ export function getInstagramRedirectUri(requestOrigin: string): string {
 }
 
 /**
- * Facebook Login for Business dialog URL (same format as the Login URL generated
- * in Meta's "API setup with Unified login" panel).
- *
- * Note: redirect_uri is intentionally NOT passed. The redirect URL saved in the
- * configuration is used by Meta; passing redirect_uri triggers the legacy
- * "redirect URI is not white-listed in the app's client OAuth settings" check.
+ * Facebook Login for Business dialog URL (Unified Login).
+ * redirect_uri must exactly match a URL listed under the app's
+ * Facebook Login for Business -> Settings -> Valid OAuth Redirect URIs
+ * (and the Redirect URL saved in the configuration).
  * The user logs in with Instagram or Facebook, selects the business portfolio +
  * Instagram account, and approves the configuration permissions.
  */
-export function buildInstagramAuthUrl(state: string): string {
+export function buildInstagramAuthUrl(state: string, redirectUri: string): string {
   const { appId, configId } = getUnifiedLoginConfig();
   const url = new URL(INSTAGRAM_OAUTH_DIALOG_URL);
   url.searchParams.set('client_id', appId);
   url.searchParams.set('config_id', configId);
-  url.searchParams.set('display', 'popup');
+  url.searchParams.set('redirect_uri', redirectUri);
+  url.searchParams.set('response_type', 'code');
   url.searchParams.set('override_default_response_type', 'true');
   url.searchParams.set('prompt', 'login');
   url.searchParams.set('state', state);
@@ -211,12 +210,14 @@ async function graphGetJson(url: string, accessToken: string, fallbackError: str
  * Uses the Meta App ID + Meta App Secret (NOT the Instagram App ID/Secret).
  */
 export async function exchangeCodeForAccessToken(
-  code: string
+  code: string,
+  redirectUri: string
 ): Promise<{ accessToken: string; tokenType: string; expiresInSeconds: number | null }> {
   const { appId, appSecret } = getUnifiedLoginConfig();
   const url = new URL(graphUrl('oauth/access_token'));
   url.searchParams.set('client_id', appId);
   url.searchParams.set('client_secret', appSecret);
+  url.searchParams.set('redirect_uri', redirectUri);
   url.searchParams.set('code', code.replace(/#_$/, ''));
 
   const response = await fetch(url.toString(), { cache: 'no-store' });

@@ -5,6 +5,7 @@ import {
   fetchClientBusinessId,
   fetchGrantedPermissions,
   getInstagramConfigStatus,
+  getInstagramRedirectUri,
   getLoginConfigId,
   isInstagramTokenStoreConfigured,
   InstagramApiError,
@@ -120,7 +121,8 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const token = await exchangeCodeForAccessToken(code);
+    const redirectUri = getInstagramRedirectUri(request.nextUrl.origin);
+    const token = await exchangeCodeForAccessToken(code, redirectUri);
     const clientBusinessId = await fetchClientBusinessId(token.accessToken);
     const accounts = await fetchAssignedInstagramAccounts(token.accessToken);
     const account = pickInstagramAccount(accounts);

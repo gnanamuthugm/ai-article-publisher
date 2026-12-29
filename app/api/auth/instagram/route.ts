@@ -1,8 +1,9 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'node:crypto';
 import {
   buildInstagramAuthUrl,
   getInstagramConfigStatus,
+  getInstagramRedirectUri,
   InstagramApiError,
 } from '@/lib/instagram';
 
@@ -16,7 +17,7 @@ const STATE_COOKIE = 'ig_oauth_state';
  * dialog with config_id). Open this URL in a browser while logged in to the
  * Instagram professional account / business portfolio that owns it.
  */
-export async function GET() {
+export async function GET(request: NextRequest) {
   const config = getInstagramConfigStatus();
 
   if (!config.appId || !config.appSecret || !config.configId) {
@@ -39,8 +40,9 @@ export async function GET() {
   }
 
   try {
+    const redirectUri = getInstagramRedirectUri(request.nextUrl.origin);
     const state = crypto.randomBytes(24).toString('hex');
-    const authUrl = buildInstagramAuthUrl(state);
+    const authUrl = buildInstagramAuthUrl(state, redirectUri);
 
     const response = NextResponse.redirect(authUrl);
     response.cookies.set(STATE_COOKIE, state, {

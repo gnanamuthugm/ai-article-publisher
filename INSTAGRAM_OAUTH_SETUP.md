@@ -15,8 +15,7 @@ and a **Business Integration System User Access Token (SUAT)** that never expire
 ```
 Browser: GET /api/auth/instagram
    → sets short-lived CSRF state cookie
-   → redirects to facebook.com/dialog/oauth?client_id=<META_APP_ID>&config_id=<CONFIG_ID>&display=popup&override_default_response_type=true&prompt=login&state=...
-     (no redirect_uri param — Meta uses the Redirect URL saved in the configuration)
+   → redirects to facebook.com/dialog/oauth?client_id=<META_APP_ID>&config_id=<CONFIG_ID>&redirect_uri=...&response_type=code&override_default_response_type=true&prompt=login&state=...
 
 Meta → GET /api/auth/instagram/callback?code=...&state=...
    → verifies state cookie
@@ -67,6 +66,11 @@ Files:
 4. **App settings → Basic**: copy **App ID** → `META_APP_ID` and **App Secret** → `META_APP_SECRET`.
    Use the Meta App ID/Secret, **not** an Instagram App ID/Secret.
 5. Webhooks: not used — leave Webhook Subscription **Off**. App Review: not needed for your own account.
+6. **Facebook Login for Business → Settings** (App Dashboard left menu → Products → Facebook Login for Business → Settings):
+   - Under **Client OAuth Settings**: enable **Client OAuth Login** and **Web OAuth Login**.
+   - **Valid OAuth Redirect URIs**: add `https://ai-article-publisher.vercel.app/api/auth/instagram/callback` → **Save changes**.
+   - Without this, Meta shows "The redirect URI is not white-listed in the app's client OAuth settings".
+7. **App settings → Basic**: add `ai-article-publisher.vercel.app` to **App Domains** and fill Privacy Policy URL / Terms of Service URL if empty.
 
 ---
 
