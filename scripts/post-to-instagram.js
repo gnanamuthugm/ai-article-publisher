@@ -231,7 +231,7 @@ function generateSlide1(content) {
   // Branding
   ctx.fillStyle = 'rgba(255,255,255,0.25)';
   ctx.font = '22px sans-serif';
-  ctx.fillText('@techlearndaily', SIZE / 2, 970);
+  ctx.fillText('@devexplain.tech', SIZE / 2, 970);
 
   return canvas.toBuffer('image/jpeg', { quality: 0.92 });
 }
@@ -319,7 +319,7 @@ function generateSlide2(content) {
   ctx.fillStyle = 'rgba(255,255,255,0.25)';
   ctx.font = '22px sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('@techlearndaily', SIZE / 2, 1048);
+  ctx.fillText('@devexplain.tech', SIZE / 2, 1048);
 
   return canvas.toBuffer('image/jpeg', { quality: 0.92 });
 }

@@ -36,7 +36,7 @@ jobs:
       - name: Install canvas system dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq build-essential libcairo2-dev libpango1.0-dev libjpeg-dev libgif-dev librsvg2-dev
+          sudo apt-get install -y -qq build-essential libcairo2-dev libpango1.0-dev libjpeg-dev libgif-dev librsvg2-dev fonts-dejavu-core fonts-noto-color-emoji
 
       - name: Generate blog article
         env:
