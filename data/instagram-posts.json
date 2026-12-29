@@ -1,0 +1,39 @@
+[
+  {
+    "date": "2026-12-29",
+    "topic": "REST API vs GraphQL vs gRPC",
+    "postId": "17984037621005450",
+    "caption": "Unpacking REST, GraphQL, and gRPC! Discover their strengths and weaknesses to pick the perfect API style for your apps. Swipe for details! #Backend #APIDesign #WebDev #TechTalk #DeveloperLife #Microse",
+    "imageUrls": [
+      "https://i.ibb.co/B5tLr4Bz/d2c613772e49.jpg",
+      "https://i.ibb.co/HL3NyNDm/0426ec47b91e.jpg"
+    ],
+    "quiz": {
+      "question": "Which API style is best known for its strict resource-based structure and standard HTTP methods?",
+      "options": [
+        {
+          "label": "A",
+          "text": "GraphQL",
+          "correct": false
+        },
+        {
+          "label": "B",
+          "text": "gRPC",
+          "correct": false
+        },
+        {
+          "label": "C",
+          "text": "REST",
+          "correct": true
+        },
+        {
+          "label": "D",
+          "text": "WebSockets",
+          "correct": false
+        }
+      ],
+      "explanation": "REST (Representational State Transfer) is an architectural style that uses a stateless, client-server communication protocol, most commonly HTTP. It relies on standard HTTP methods like GET, POST, PUT, and DELETE to operate on resources."
+    },
+    "postedAt": "2026-12-29T17:45:45.354Z"
+  }
+]
