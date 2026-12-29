@@ -1,18 +1,23 @@
 /**
- * Instagram Auto-Post Script
+ * Instagram Auto-Post Script — Instagram API with Unified Login
  *
  * Flow:
  *  1. LinkedIn + Website publish ஆன அதே நாளில் மட்டும் run ஆகும்
- *  2. Gemini மூலம் IT/Tech content generate பண்ணும்
- *  3. Canvas மூலம் 2 carousel images create பண்ணும் (HTML → PNG via Puppeteer)
- *  4. Instagram Graph API மூலம் carousel post போடும்
- *  5. Quiz (green/red feedback) caption-ல் embed ஆகும் — website-ல் interactive
+ *  2. Gemini மூலம் IT/Tech quiz content generate பண்ணும்
+ *  3. Canvas மூலம் 2 carousel images (JPEG — Instagram API supports JPEG only)
+ *  4. imgbb-க்கு upload பண்ணி public URL எடுக்கும்
+ *  5. Graph API (graph.facebook.com) மூலம் carousel post போடும்
+ *  6. Quiz question + options caption-ல் embed ஆகும் (answer caption-ல் இல்ல)
  *
  * Required ENV:
- *   INSTAGRAM_ACCESS_TOKEN  — Long-lived token from Facebook Developer Console
- *   INSTAGRAM_USER_ID       — Instagram Business/Creator Account ID
- *   GEMINI_API_KEY          — Already in .env.local
- *   UNSPLASH_ACCESS_KEY     — Already in .env.local
+ *   NEXT_PUBLIC_SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY
+ *     → `instagram_tokens` table-ல OAuth callback save பண்ண System User token (preferred)
+ *   INSTAGRAM_ACCESS_TOKEN + INSTAGRAM_USER_ID
+ *     → static fallback (token store இல்லாத போது மட்டும்)
+ *   IMGBB_API_KEY           — public image hosting
+ *   GEMINI_API_KEY          — Instagram content generation
+ *   UNSPLASH_ACCESS_KEY     — optional
+ *   INSTAGRAM_API_VERSION   — optional, default v27.0
  */
 
 async function bootstrap() {
@@ -25,10 +30,13 @@ dotenv.config({ path: '.env.local' });
 const instagramContentModule = await import('./generate-instagram-content.js');
 const { generateInstagramContent, getDailyTopic, getISTDate } = instagramContentModule.default;
 
-const INSTAGRAM_ACCESS_TOKEN = process.env.INSTAGRAM_ACCESS_TOKEN;
-const INSTAGRAM_USER_ID = process.env.INSTAGRAM_USER_ID;
+const INSTAGRAM_ACCESS_TOKEN_FALLBACK = process.env.INSTAGRAM_ACCESS_TOKEN;
+const INSTAGRAM_USER_ID_FALLBACK = process.env.INSTAGRAM_USER_ID;
+const INSTAGRAM_GRAPH_BASE = 'https://graph.facebook.com';
+const INSTAGRAM_API_VERSION = (process.env.INSTAGRAM_API_VERSION || 'v27.0').trim();
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const SUPABASE_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
 const LOG_PATH = path.join(process.cwd(), 'data', 'instagram-posts.json');
 const LINKEDIN_LOG_PATH = path.join(process.cwd(), 'data', 'linkedin-posts.json');
@@ -58,14 +66,16 @@ function saveLog(log) {
 
 // ── Supabase helper ───────────────────────────────────────────────────────────
 async function supabaseInsert(table, record) {
-  if (!SUPABASE_URL || !SUPABASE_KEY) return false;
+  // Prefer the service-role key for writes; fall back to the anon key for older setups.
+  const writeKey = SUPABASE_SERVICE_ROLE_KEY || SUPABASE_KEY;
+  if (!SUPABASE_URL || !writeKey) return false;
   try {
     const res = await fetch(`${SUPABASE_URL}/rest/v1/${table}`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        apikey: SUPABASE_KEY,
-        Authorization: `Bearer ${SUPABASE_KEY}`,
+        apikey: writeKey,
+        Authorization: `Bearer ${writeKey}`,
         Prefer: 'resolution=ignore-duplicates,return=minimal',
       },
       body: JSON.stringify(record),
@@ -77,6 +87,54 @@ async function supabaseInsert(table, record) {
     console.warn(`⚠️  Supabase error: ${e.message}`);
     return false;
   }
+}
+
+// ── Instagram credentials (Supabase token store first, env fallback) ──────────
+function supabaseServiceHeaders() {
+  return {
+    apikey: SUPABASE_SERVICE_ROLE_KEY,
+    Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+    'Content-Type': 'application/json',
+  };
+}
+
+async function getInstagramCredentials() {
+  // 1) Preferred: System User token stored by the OAuth callback in Supabase `instagram_tokens`
+  if (SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY) {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/instagram_tokens?id=eq.1&select=*`, {
+      headers: supabaseServiceHeaders(),
+      cache: 'no-store',
+    });
+    if (!res.ok) {
+      throw new Error(
+        `Could not read instagram_tokens from Supabase (HTTP ${res.status}). ` +
+        'Run the SQL in INSTAGRAM_SUPABASE_SQL.md first.'
+      );
+    }
+    const rows = await res.json();
+    const row = Array.isArray(rows) ? rows[0] : null;
+
+    if (row && row.access_token && row.ig_user_id) {
+      // System User tokens configured with "Never" expiration have expires_at = null.
+      if (row.expires_at && new Date(row.expires_at).getTime() <= Date.now()) {
+        throw new Error('Instagram token expired. Reconnect at /api/auth/instagram, then re-run.');
+      }
+      return { accessToken: row.access_token, igUserId: String(row.ig_user_id) };
+    }
+  }
+
+  // 2) Backward-compatible static secrets fallback
+  if (INSTAGRAM_ACCESS_TOKEN_FALLBACK && INSTAGRAM_USER_ID_FALLBACK) {
+    return {
+      accessToken: INSTAGRAM_ACCESS_TOKEN_FALLBACK,
+      igUserId: INSTAGRAM_USER_ID_FALLBACK,
+    };
+  }
+
+  throw new Error(
+    'Instagram credentials not configured. Connect Instagram via /api/auth/instagram (stores a System User token in Supabase), ' +
+    'or set INSTAGRAM_ACCESS_TOKEN + INSTAGRAM_USER_ID (+ SUPABASE_SERVICE_ROLE_KEY for the token store).'
+  );
 }
 
 // ── Image generation using node-canvas ───────────────────────────────────────
@@ -175,7 +233,7 @@ function generateSlide1(content) {
   ctx.font = '22px sans-serif';
   ctx.fillText('@techlearndaily', SIZE / 2, 970);
 
-  return canvas.toBuffer('image/png');
+  return canvas.toBuffer('image/jpeg', { quality: 0.92 });
 }
 
 // Slide 2: Content card with key points
@@ -263,17 +321,17 @@ function generateSlide2(content) {
   ctx.textAlign = 'center';
   ctx.fillText('@techlearndaily', SIZE / 2, 1048);
 
-  return canvas.toBuffer('image/png');
+  return canvas.toBuffer('image/jpeg', { quality: 0.92 });
 }
 
 // ── Save images locally ───────────────────────────────────────────────────────
 function saveImages(slide1Buffer, slide2Buffer, date) {
   if (!fs.existsSync(IMAGES_DIR)) fs.mkdirSync(IMAGES_DIR, { recursive: true });
-  const s1 = path.join(IMAGES_DIR, `${date}-slide1.png`);
-  const s2 = path.join(IMAGES_DIR, `${date}-slide2.png`);
+  const s1 = path.join(IMAGES_DIR, `${date}-slide1.jpg`);
+  const s2 = path.join(IMAGES_DIR, `${date}-slide2.jpg`);
   fs.writeFileSync(s1, slide1Buffer);
   fs.writeFileSync(s2, slide2Buffer);
-  console.log(`🖼️  Slides saved: ${date}-slide1.png, ${date}-slide2.png`);
+  console.log(`🖼️  Slides saved: ${date}-slide1.jpg, ${date}-slide2.jpg`);
   return { s1, s2 };
 }
 
@@ -310,89 +368,100 @@ async function uploadImageToImgBB(imageBuffer) {
   }
 }
 
-// ── Instagram Graph API: Create container ─────────────────────────────────────
-async function createInstagramContainer(imageUrl, isCarousel = false, caption = '') {
-  const params = new URLSearchParams({
-    access_token: INSTAGRAM_ACCESS_TOKEN,
+// ── Instagram Graph API (graph.facebook.com) ──────────────────────────────────
+function igGraphUrl(pathname) {
+  return `${INSTAGRAM_GRAPH_BASE}/${INSTAGRAM_API_VERSION}/${String(pathname).replace(/^\//, '')}`;
+}
+
+function instagramErrorMessage(data, fallback) {
+  if (data?.error?.message) return data.error.message;
+  if (data?.error_message) return data.error_message;
+  return fallback;
+}
+
+async function instagramRequest(url, { method = 'GET', accessToken, body, fallbackError }) {
+  const res = await fetch(url, {
+    method,
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      Accept: 'application/json',
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+    },
+    ...(body ? { body: JSON.stringify(body) } : {}),
   });
-
-  if (isCarousel) {
-    params.append('media_type', 'CAROUSEL');
-    params.append('caption', caption);
-  } else {
-    params.append('image_url', imageUrl);
-    params.append('is_carousel_item', 'true');
-  }
-
-  const res = await fetch(
-    `https://graph.facebook.com/v21.0/${INSTAGRAM_USER_ID}/media?${params}`,
-    { method: 'POST' }
-  );
-  const data = await res.json();
+  const data = await res.json().catch(() => ({}));
   if (!res.ok || data.error) {
-    throw new Error(`Instagram container error: ${JSON.stringify(data.error || data)}`);
+    throw new Error(`${fallbackError}: ${instagramErrorMessage(data, `HTTP ${res.status}`)}`);
   }
+  return data;
+}
+
+async function createCarouselChildContainer(accessToken, igUserId, imageUrl) {
+  const data = await instagramRequest(igGraphUrl(`${igUserId}/media`), {
+    method: 'POST',
+    accessToken,
+    body: { image_url: imageUrl, is_carousel_item: true },
+    fallbackError: 'Instagram child container error',
+  });
+  if (!data.id) throw new Error('Instagram child container error: no container id returned');
   return data.id;
 }
 
-async function createCarouselContainer(childrenIds, caption) {
-  const params = new URLSearchParams({
-    access_token: INSTAGRAM_ACCESS_TOKEN,
-    media_type: 'CAROUSEL',
-    caption: caption,
-    children: childrenIds.join(','),
+async function createCarouselContainer(accessToken, igUserId, childrenIds, caption) {
+  const data = await instagramRequest(igGraphUrl(`${igUserId}/media`), {
+    method: 'POST',
+    accessToken,
+    body: {
+      media_type: 'CAROUSEL',
+      children: childrenIds.join(','),
+      caption: caption,
+    },
+    fallbackError: 'Instagram carousel container error',
   });
-
-  const res = await fetch(
-    `https://graph.facebook.com/v21.0/${INSTAGRAM_USER_ID}/media?${params}`,
-    { method: 'POST' }
-  );
-  const data = await res.json();
-  if (!res.ok || data.error) {
-    throw new Error(`Instagram carousel error: ${JSON.stringify(data.error || data)}`);
-  }
+  if (!data.id) throw new Error('Instagram carousel container error: no container id returned');
   return data.id;
 }
 
-async function publishInstagramContainer(containerId) {
-  const params = new URLSearchParams({
-    access_token: INSTAGRAM_ACCESS_TOKEN,
-    creation_id: containerId,
+async function publishInstagramContainer(accessToken, igUserId, containerId) {
+  const data = await instagramRequest(igGraphUrl(`${igUserId}/media_publish`), {
+    method: 'POST',
+    accessToken,
+    body: { creation_id: containerId },
+    fallbackError: 'Instagram publish error',
   });
-
-  const res = await fetch(
-    `https://graph.facebook.com/v21.0/${INSTAGRAM_USER_ID}/media_publish?${params}`,
-    { method: 'POST' }
-  );
-  const data = await res.json();
-  if (!res.ok || data.error) {
-    throw new Error(`Instagram publish error: ${JSON.stringify(data.error || data)}`);
-  }
+  if (!data.id) throw new Error('Instagram publish error: no media id returned');
   return data.id;
 }
 
 // ── Wait for container to be ready ───────────────────────────────────────────
-async function waitForContainer(containerId, maxWait = 60000) {
+async function waitForContainer(accessToken, containerId, maxWait = 120000) {
   const start = Date.now();
+  let lastStatus = null;
   while (Date.now() - start < maxWait) {
-    const res = await fetch(
-      `https://graph.facebook.com/v21.0/${containerId}?fields=status_code&access_token=${INSTAGRAM_ACCESS_TOKEN}`
-    );
-    const data = await res.json();
-    if (data.status_code === 'FINISHED') return true;
-    if (data.status_code === 'ERROR') throw new Error('Container processing failed');
-    console.log(`⏳ Container status: ${data.status_code}, waiting...`);
+    const url = `${igGraphUrl(containerId)}?fields=status_code,status`;
+    const data = await instagramRequest(url, {
+      accessToken,
+      fallbackError: 'Instagram container status error',
+    });
+    const status = data.status_code;
+    lastStatus = status;
+    if (status === 'FINISHED') return true;
+    if (status === 'ERROR' || status === 'EXPIRED') {
+      throw new Error(`Instagram container processing failed: ${status}${data.status ? ` (${data.status})` : ''}`);
+    }
+    console.log(`⏳ Container status: ${status || 'unknown'}, waiting...`);
     await new Promise(r => setTimeout(r, 5000));
   }
-  throw new Error('Container processing timeout');
+  throw new Error(`Instagram container processing timeout (last status: ${lastStatus || 'unknown'})`);
 }
 
 // ── Build quiz caption ────────────────────────────────────────────────────────
 function buildQuizCaption(content) {
   const quiz = content.quiz;
   const options = quiz.options.map(o => `${o.label}. ${o.text}`).join('\n');
-  const correctLabel = quiz.options.find(o => o.correct)?.label || 'C';
 
+  // Answer + explanation are intentionally NOT included in the public caption.
+  // They stay in the log / Supabase row as the answer key.
   return `${content.caption}
 
 ━━━━━━━━━━━━━━━━━━━━━━
@@ -402,8 +471,7 @@ ${quiz.question}
 
 ${options}
 
-💬 Comment your answer below!
-✅ Answer: ${correctLabel} | ${quiz.explanation}`;
+💬 Comment your answer below!`;
 }
 
 // ── Main ──────────────────────────────────────────────────────────────────────
@@ -426,28 +494,22 @@ async function main() {
     return;
   }
 
-  // ── Check credentials ──
-  if (!INSTAGRAM_ACCESS_TOKEN || !INSTAGRAM_USER_ID) {
-    console.log('\n⚠️  Instagram credentials missing!');
-    console.log('   Add to .env.local and GitHub Secrets:');
-    console.log('   INSTAGRAM_ACCESS_TOKEN=<your_token>');
-    console.log('   INSTAGRAM_USER_ID=<your_ig_user_id>');
-    console.log('\n📋 Setup Guide:');
-    console.log('   1. https://developers.facebook.com → Create App → Business');
-    console.log('   2. Add "Instagram Graph API" product');
-    console.log('   3. Connect your Instagram Business/Creator account');
-    console.log('   4. Generate long-lived access token (valid 60 days)');
-    console.log('   5. Get User ID: GET https://graph.facebook.com/v21.0/me?access_token=YOUR_TOKEN');
-    return;
+  // ── Load credentials (Supabase token store first, env fallback) ──
+  let credentials;
+  try {
+    credentials = await getInstagramCredentials();
+  } catch (err) {
+    console.error(`❌ ${err.message}`);
+    process.exit(1);
   }
+  const { accessToken, igUserId } = credentials;
+  console.log(`🔐 Instagram credentials loaded (IG user ${igUserId})`);
 
   // Check imgbb key
   if (!process.env.IMGBB_API_KEY) {
-    console.log('\n⚠️  IMGBB_API_KEY missing!');
-    console.log('   Instagram requires publicly hosted images.');
-    console.log('   1. https://imgbb.com → Sign up → API → Get free API key');
-    console.log('   2. Add IMGBB_API_KEY to .env.local and GitHub Secrets');
-    return;
+    console.error('❌ IMGBB_API_KEY missing! Instagram requires publicly hosted images.');
+    console.error('   Add IMGBB_API_KEY to .env.local and GitHub Secrets (https://imgbb.com → API).');
+    process.exit(1);
   }
 
   // ── Generate content ──
@@ -489,23 +551,23 @@ async function main() {
   console.log('📸 Creating Instagram carousel...');
   try {
     // Create individual slide containers
-    const container1Id = await createInstagramContainer(url1);
+    const container1Id = await createCarouselChildContainer(accessToken, igUserId, url1);
     console.log(`✅ Slide 1 container: ${container1Id}`);
     await new Promise(r => setTimeout(r, 2000));
 
-    const container2Id = await createInstagramContainer(url2);
+    const container2Id = await createCarouselChildContainer(accessToken, igUserId, url2);
     console.log(`✅ Slide 2 container: ${container2Id}`);
     await new Promise(r => setTimeout(r, 2000));
 
     // Create carousel container
-    const carouselId = await createCarouselContainer([container1Id, container2Id], caption);
+    const carouselId = await createCarouselContainer(accessToken, igUserId, [container1Id, container2Id], caption);
     console.log(`✅ Carousel container: ${carouselId}`);
 
     // Wait for processing
-    await waitForContainer(carouselId);
+    await waitForContainer(accessToken, carouselId);
 
     // Publish
-    const postId = await publishInstagramContainer(carouselId);
+    const postId = await publishInstagramContainer(accessToken, igUserId, carouselId);
     console.log(`\n🎉 Instagram carousel posted! ID: ${postId}`);
 
     // ── Log it ──
@@ -542,8 +604,7 @@ async function main() {
 
 main().catch(err => {
   console.error(`❌ Instagram script error: ${err.message}`);
-  console.log('⏭️  Workflow continuing safely.');
-  process.exit(0);
+  process.exit(1);
 });
 }
 

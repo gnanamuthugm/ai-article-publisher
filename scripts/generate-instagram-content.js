@@ -1,4 +1,4 @@
-const MODEL = 'gemini-2.5-flash-lite-preview-06-17';
+const MODEL = process.env.INSTAGRAM_GEMINI_MODEL || 'gemini-2.5-flash-lite';
 
 // IT & Technology topics for Instagram
 const IT_TOPICS = [
