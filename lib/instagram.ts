@@ -135,17 +135,21 @@ export function getInstagramRedirectUri(requestOrigin: string): string {
 }
 
 /**
- * Facebook Login for Business dialog URL.
+ * Facebook Login for Business dialog URL (same format as the Login URL generated
+ * in Meta's "API setup with Unified login" panel).
+ *
+ * Note: redirect_uri is intentionally NOT passed. The redirect URL saved in the
+ * configuration is used by Meta; passing redirect_uri triggers the legacy
+ * "redirect URI is not white-listed in the app's client OAuth settings" check.
  * The user logs in with Instagram or Facebook, selects the business portfolio +
  * Instagram account, and approves the configuration permissions.
  */
-export function buildInstagramAuthUrl(state: string, redirectUri: string): string {
+export function buildInstagramAuthUrl(state: string): string {
   const { appId, configId } = getUnifiedLoginConfig();
   const url = new URL(INSTAGRAM_OAUTH_DIALOG_URL);
   url.searchParams.set('client_id', appId);
   url.searchParams.set('config_id', configId);
-  url.searchParams.set('redirect_uri', redirectUri);
-  url.searchParams.set('response_type', 'code');
+  url.searchParams.set('display', 'popup');
   url.searchParams.set('override_default_response_type', 'true');
   url.searchParams.set('prompt', 'login');
   url.searchParams.set('state', state);

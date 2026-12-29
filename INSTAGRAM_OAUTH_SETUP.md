@@ -15,7 +15,8 @@ and a **Business Integration System User Access Token (SUAT)** that never expire
 ```
 Browser: GET /api/auth/instagram
    → sets short-lived CSRF state cookie
-   → redirects to facebook.com/dialog/oauth?client_id=<META_APP_ID>&config_id=<CONFIG_ID>&redirect_uri=...
+   → redirects to facebook.com/dialog/oauth?client_id=<META_APP_ID>&config_id=<CONFIG_ID>&display=popup&override_default_response_type=true&prompt=login&state=...
+     (no redirect_uri param — Meta uses the Redirect URL saved in the configuration)
 
 Meta → GET /api/auth/instagram/callback?code=...&state=...
    → verifies state cookie
