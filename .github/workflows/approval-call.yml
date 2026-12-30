@@ -1,0 +1,63 @@
+name: Publish Approval Call
+
+# Voice-call approval gate (Twilio):
+#   - 09:30 IST  (04:00 UTC): first approval call
+#   - 11:30 IST  (06:00 UTC): retry 2
+#   - 13:30 IST  (08:00 UTC): retry 3
+#   - 15:30 IST  (10:00 UTC): expiry sweep (marks the day expired after 3 misses)
+#
+# No article / LinkedIn already posted today -> the endpoint skips the call.
+# The endpoint itself checks eligibility; this workflow only triggers it.
+# GitHub Actions cron can start 5-15 minutes late.
+
+on:
+  schedule:
+    - cron: '0 4 * * *'
+    - cron: '0 6 * * *'
+    - cron: '0 8 * * *'
+    - cron: '0 10 * * *'
+  workflow_dispatch:
+    inputs:
+      test:
+        description: 'Test call: call even without an article today (test approvals never publish)'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: publish-approval-call
+  cancel-in-progress: false
+
+jobs:
+  call:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Trigger approval call endpoint
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          TEST_MODE: ${{ inputs.test }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "::error::CRON_SECRET repository secret is not set"
+            exit 1
+          fi
+          if [ "$TEST_MODE" = "true" ]; then
+            BODY='{"test":true}'
+          else
+            BODY='{}'
+          fi
+          echo "Calling /api/cron/publish-call (test=$TEST_MODE)"
+          RESPONSE_FILE="$(mktemp)"
+          HTTP_CODE=$(curl -sS --max-time 60 -o "$RESPONSE_FILE" -w "%{http_code}" \
+            -X POST "https://ai-article-publisher.vercel.app/api/cron/publish-call" \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            -H "Content-Type: application/json" \
+            -d "$BODY")
+          echo "HTTP $HTTP_CODE"
+          cat "$RESPONSE_FILE"
+          echo
+          if [ "$HTTP_CODE" -lt 200 ] || [ "$HTTP_CODE" -ge 300 ]; then
+            echo "::error::Approval call endpoint failed with HTTP $HTTP_CODE"
+            exit 1
+          fi

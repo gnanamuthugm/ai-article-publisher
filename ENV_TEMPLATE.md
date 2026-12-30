@@ -41,6 +41,19 @@ IMGBB_API_KEY=your-imgbb-api-key-here
 LINKEDIN_ACCESS_TOKEN=your-linkedin-access-token-here
 LINKEDIN_USER_ID=your-linkedin-user-id-here
 
+# Publish Approval Gate (Twilio voice call) — see PUBLISH_APPROVALS_SETUP.md
+# Server-side only. NEVER expose these to the browser.
+TWILIO_ACCOUNT_SID=your-twilio-account-sid-here
+TWILIO_AUTH_TOKEN=your-twilio-auth-token-here
+TWILIO_FROM_NUMBER=+10000000000
+APPROVER_PHONE_NUMBER=+910000000000
+APPROVAL_PHRASE=publish article now
+CRON_SECRET=your-random-32-plus-char-secret-here
+GITHUB_DISPATCH_TOKEN=your-fine-grained-pat-here
+GITHUB_REPO=gnanamuthugm/ai-article-publisher
+# Optional: overrides the origin used in TwiML URLs (defaults to request host)
+# APP_BASE_URL=https://ai-article-publisher.vercel.app
+
 # Blog Configuration
 BLOG_BASE_URL=http://localhost:3000
 NEXT_PUBLIC_BLOG_NAME=CCAIP Daily

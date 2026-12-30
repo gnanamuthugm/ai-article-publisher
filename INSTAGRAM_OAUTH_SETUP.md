@@ -27,7 +27,7 @@ Meta → GET /api/auth/instagram/callback?code=...&state=...
    → upsert Supabase `instagram_tokens` row (id = 1) using SUPABASE_SERVICE_ROLE_KEY
    → HTML success page (token is NEVER shown or logged)
 
-GitHub Actions (daily-article.yml): after LinkedIn is logged as posted today → `node scripts/post-to-instagram.js`
+GitHub Actions (publish-approved.yml): after the Twilio voice approval and a successful LinkedIn post → `node scripts/post-to-instagram.js`
    → reads token + IG professional account ID from Supabase `instagram_tokens` (or env fallback)
    → generates quiz content (Gemini) + 2 JPEG slides (canvas)
    → uploads slides to imgbb → creates carousel containers on graph.facebook.com → polls → publishes
@@ -45,6 +45,7 @@ Files:
 | `scripts/post-to-instagram.js` | Publishing script (graph.facebook.com, JPEG, loud failures) |
 | `scripts/generate-instagram-content.js` | Gemini quiz content (`gemini-2.5-flash-lite`) |
 | `INSTAGRAM_SUPABASE_SQL.md` | SQL for `instagram_posts` + `instagram_tokens` |
+| `PUBLISH_APPROVALS_SETUP.md` | Twilio voice approval gate (publishing only runs after approval) |
 
 ---
 
@@ -132,13 +133,19 @@ No Vercel cron is needed — the SUAT never expires.
 
 ## 6. Publishing flow test
 
-1. GitHub → Actions → **CCAIP Blog Publisher (Every 4 Days)** → **Run workflow** (main).
-   The workflow runs only on schedule or manual dispatch (not on code push).
-2. On a publish day the order is: generate article → post LinkedIn → commit LinkedIn log →
+Publishing is gated by the Twilio voice approval call — see `PUBLISH_APPROVALS_SETUP.md`.
+
+1. **CCAIP Blog Publisher (Every 4 Days)** (`daily-article.yml`) only generates the article
+   (07:30 IST on its schedule day) and commits it. It no longer posts to LinkedIn/Instagram.
+2. **Publish Approval Call** (`approval-call.yml`) triggers the approval call at
+   09:30 / 11:30 / 13:30 IST when today's article exists and LinkedIn has not posted yet.
+   Saying "publish article now" on the call dispatches `publish-approved`.
+3. **Publish Approved Article** (`publish-approved.yml`) verifies the Supabase approval row
+   and then posts in order: LinkedIn → commit `data/linkedin-posts.json` →
    **Post to Instagram** → commit `data/instagram-posts.json` + `data/instagram-images/`.
    - If LinkedIn already posted today and `data/instagram-posts.json` has no entry for today,
-     a manual run posts to Instagram immediately.
-3. Success criteria:
+     the Instagram step posts immediately.
+4. Success criteria:
    - Workflow step "Post to Instagram" is green and takes > 10 seconds.
    - `data/instagram-posts.json` has today's entry with `postId`.
    - `data/instagram-images/YYYY-MM-DD-slide1.jpg` and `-slide2.jpg` committed.
@@ -163,7 +170,7 @@ npx tsc --noEmit
 | Start route returns `not_configured` | Add `META_APP_ID`, `META_APP_SECRET`, `FB_LOGIN_CONFIG_ID` in Vercel and redeploy. |
 | Callback page "Invalid OAuth state" | Cookies blocked or you opened the callback URL directly. Start from `/api/auth/instagram` in the same browser within 10 minutes. |
 | Meta error "Invalid redirect_uri" / URI mismatch | `INSTAGRAM_REDIRECT_URI` must exactly equal the Redirect URL saved in the configuration (`https://.../api/auth/instagram/callback`, no trailing slash). |
-| Meta error "URL blocked ... redirect URI is not white-listed in the app's client OAuth settings" (even after adding it to Facebook Login for Business → Settings) | Check **both** places: (1) **Facebook Login for Business → Settings → Valid OAuth Redirect URIs** has the exact URL (no trailing slash / spaces); (2) **Use cases → Customize → API setup with Unified login → Configure your app → Redirect URL** has the same URL selected and **Save** clicked. Retry after a few minutes. Until this is fixed, a System User token generated from **Generate access tokens** can be stored in `instagram_tokens` (same token type the OAuth callback would save). |
+| Meta error "URL blocked ... redirect URI is not white-listed" | **Resolved for this app.** Root cause was the Unified Login configuration's **Redirect URL** being saved as `.../api/instagram/callback` (missing `/auth`) while the app callback route is `.../api/auth/instagram/callback`. Fix: **Use cases → Customize → API setup with Unified login → Configure your app → register the exact URL `https://<domain>/api/auth/instagram/callback`** (and select it in the dropdown), and keep **Facebook Login for Business → Settings → Valid OAuth Redirect URIs** identical. The dashboard-generated Login URL must contain `redirect_uri=...%2Fapi%2Fauth%2Finstagram%2Fcallback`. |
 | Meta error "Invalid scopes" / configuration error | Check `FB_LOGIN_CONFIG_ID` is the selected configuration from API setup with Unified login. |
 | Callback "Token store is not configured" | Add `NEXT_PUBLIC_SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` in Vercel and redeploy; run the SQL. |
 | Callback "Failed to store Instagram token ... column ... does not exist" | Re-run `INSTAGRAM_SUPABASE_SQL.md` (it includes the `ALTER TABLE` migrations). |

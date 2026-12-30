@@ -1,0 +1,124 @@
+name: Publish Approved Article
+
+# Triggered ONLY by the `publish-approved` repository_dispatch event, which is
+# sent by /api/twilio/collect after the approver speaks the exact approval
+# phrase on the Twilio voice call.
+#
+# Safety:
+#   1. scripts/verify-approval.js re-checks Supabase `publish_approvals`:
+#      row must be status=approved for TODAY's IST date (payload is not trusted).
+#   2. LinkedIn is posted first; Instagram runs only after LinkedIn succeeds
+#      (post-to-instagram.js also refuses to post unless today's LinkedIn post
+#      is logged in data/linkedin-posts.json).
+#   3. Test approvals (is_test=true) never publish for real.
+
+on:
+  repository_dispatch:
+    types: [publish-approved]
+
+concurrency:
+  group: publish-approved
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Install canvas dependencies (needed for Instagram image generation)
+      - name: Install canvas system dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential libcairo2-dev libpango1.0-dev libjpeg-dev libgif-dev librsvg2-dev fonts-dejavu-core fonts-noto-color-emoji
+
+      - name: Verify approval in Supabase
+        id: verify
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          APPROVAL_ID: ${{ github.event.client_payload.approval_id }}
+          APPROVAL_DATE: ${{ github.event.client_payload.date }}
+        run: node scripts/verify-approval.js
+
+      - name: Skip publishing for test approvals
+        if: steps.verify.outputs.test == 'true'
+        run: |
+          echo "🧪 Test approval verified (approval_id=${{ steps.verify.outputs.approval_id }}) — skipping LinkedIn/Instagram publishing."
+
+      # ── LinkedIn first ──────────────────────────────────────────────────────
+      - name: Post to LinkedIn
+        if: steps.verify.outputs.approved == 'true' && steps.verify.outputs.test != 'true'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          LINKEDIN_ACCESS_TOKEN: ${{ secrets.LINKEDIN_ACCESS_TOKEN }}
+          LINKEDIN_PERSON_URN: ${{ secrets.LINKEDIN_PERSON_URN }}
+          BLOG_BASE_URL: ${{ secrets.BLOG_BASE_URL }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+        run: node scripts/post-to-linkedin.js
+
+      - name: Verify LinkedIn post was logged today
+        if: steps.verify.outputs.approved == 'true' && steps.verify.outputs.test != 'true'
+        run: |
+          node -e "
+          const fs = require('fs');
+          const today = new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().split('T')[0];
+          let log = [];
+          try { log = JSON.parse(fs.readFileSync('data/linkedin-posts.json', 'utf8')); } catch {}
+          if (!Array.isArray(log) || !log.some((p) => p && p.date === today)) {
+            console.error('❌ LinkedIn post for ' + today + ' was not logged — skipping Instagram.');
+            process.exit(1);
+          }
+          console.log('✅ LinkedIn post logged for ' + today);
+          "
+
+      - name: Commit LinkedIn log
+        if: steps.verify.outputs.approved == 'true' && steps.verify.outputs.test != 'true'
+        run: |
+          git config user.name "CCAIP Daily Bot"
+          git config user.email "bot@ccaip-daily.com"
+          git add data/linkedin-posts.json || true
+          git diff --staged --quiet || git commit -m "📣 linkedin: $(TZ='Asia/Kolkata' date +'%Y-%m-%d')"
+          git push origin main || true
+
+      # ── Instagram only after LinkedIn succeeded ─────────────────────────────
+      # post-to-instagram.js checks data/linkedin-posts.json for today's entry
+      # and skips otherwise. Failures are NOT ignored (visible red workflow).
+      - name: Post to Instagram
+        if: steps.verify.outputs.approved == 'true' && steps.verify.outputs.test != 'true'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          UNSPLASH_ACCESS_KEY: ${{ secrets.UNSPLASH_ACCESS_KEY }}
+          INSTAGRAM_ACCESS_TOKEN: ${{ secrets.INSTAGRAM_ACCESS_TOKEN }}
+          INSTAGRAM_USER_ID: ${{ secrets.INSTAGRAM_USER_ID }}
+          INSTAGRAM_API_VERSION: ${{ vars.INSTAGRAM_API_VERSION }}
+          IMGBB_API_KEY: ${{ secrets.IMGBB_API_KEY }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: node scripts/post-to-instagram.js
+
+      - name: Commit Instagram log
+        if: steps.verify.outputs.approved == 'true' && steps.verify.outputs.test != 'true'
+        run: |
+          git config user.name "CCAIP Daily Bot"
+          git config user.email "bot@ccaip-daily.com"
+          git add data/instagram-posts.json data/instagram-images/ || true
+          git diff --staged --quiet || git commit -m "📸 instagram: $(TZ='Asia/Kolkata' date +'%Y-%m-%d')"
+          git push origin main || true
