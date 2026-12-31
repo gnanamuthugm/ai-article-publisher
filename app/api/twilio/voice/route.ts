@@ -8,12 +8,15 @@ import {
 import {
   TWILIO_LANGUAGE,
   TWILIO_VOICE,
+  createWebhookToken,
   diagnoseTwilioSignature,
   escapeXml,
   getPublicOrigin,
   getRequestUrl,
   getTwilioAuthToken,
+  getWebhookSecret,
   isValidTwilioSignature,
+  isValidWebhookToken,
   sayAndHangup,
   xmlResponse,
 } from '@/lib/twilio';
@@ -46,9 +49,15 @@ export async function POST(request: NextRequest) {
   }
   const signature = request.headers.get('x-twilio-signature');
   const date = request.nextUrl.searchParams.get('date') || getISTDate();
+  const webhookSecret = getWebhookSecret();
+  const token = request.nextUrl.searchParams.get('t');
+  const tokenValid = webhookSecret
+    ? isValidWebhookToken(webhookSecret, 'voice', date, token)
+    : false;
+  const signatureValid = isValidTwilioSignature({ authToken, signature, url, params });
 
-  if (!isValidTwilioSignature({ authToken, signature, url, params })) {
-    console.warn('Twilio voice webhook: invalid signature');
+  if (!signatureValid && !tokenValid) {
+    console.warn('Twilio voice webhook: invalid signature and invalid URL token');
     // Diagnostic breadcrumb (visible via /api/approvals/status): tells us the
     // webhook WAS reached from Twilio but signature validation rejected it.
     try {
@@ -58,7 +67,7 @@ export async function POST(request: NextRequest) {
         const headerKeys = [...request.headers.keys()].sort().join(',');
         await updateApproval(rejected.id, {
           last_error:
-            `voice_webhook_bad_signature ${diag} sigLen=${(signature || '').length} ` +
+            `voice_webhook_rejected ${diag} sigLen=${(signature || '').length} ` +
             `hdrs=[${headerKeys.slice(0, 400)}] url=${url.slice(0, 160)}`,
         });
       }
@@ -80,7 +89,9 @@ export async function POST(request: NextRequest) {
     return xmlResponse(sayAndHangup('No approval request was found for today. Goodbye.'));
   }
   try {
-    await updateApproval(row.id, { last_error: 'voice_webhook_ok' });
+    await updateApproval(row.id, {
+      last_error: `voice_webhook_ok via=${signatureValid ? 'twilio_signature' : 'url_token'}`,
+    });
   } catch {
     // best effort only
   }
@@ -89,14 +100,19 @@ export async function POST(request: NextRequest) {
   }
 
   const origin = getPublicOrigin(request);
-  const collectUrl = `${origin}/api/twilio/collect?date=${encodeURIComponent(date)}&round=1`;
+  if (!webhookSecret) {
+    return xmlResponse(sayAndHangup('Sorry, this service is not configured. Goodbye.'), 500);
+  }
+  const collectToken = createWebhookToken(webhookSecret, 'collect', date);
+  const collectUrl = `${origin}/api/twilio/collect?date=${encodeURIComponent(date)}&round=1&t=${collectToken}`;
   const phrase = escapeXml(getApprovalPhrase());
   const voice = `voice="${TWILIO_VOICE}" language="${TWILIO_LANGUAGE}"`;
+  const gatherAttrs = `input="speech" language="${TWILIO_LANGUAGE}" speechModel="phone_call" speechTimeout="auto" timeout="8" hints="${phrase}, cancel"`;
 
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
   <Say ${voice}>Hello. You have an article ready to publish to LinkedIn. Say ${phrase}, to approve. Or say cancel, to reject.</Say>
-  <Gather input="speech" ${voice} speechModel="phone_call" speechTimeout="auto" timeout="8" hints="${phrase}, cancel" action="${escapeXml(collectUrl)}" method="POST">
+  <Gather ${gatherAttrs} action="${escapeXml(collectUrl)}" method="POST">
     <Say ${voice}>Please say ${phrase}, to approve. Or say cancel, to reject.</Say>
   </Gather>
   <Say ${voice}>We did not receive any response. Goodbye.</Say>

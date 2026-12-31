@@ -11,11 +11,14 @@ import {
 import {
   TWILIO_LANGUAGE,
   TWILIO_VOICE,
+  createWebhookToken,
   escapeXml,
   getPublicOrigin,
   getRequestUrl,
   getTwilioAuthToken,
+  getWebhookSecret,
   isValidTwilioSignature,
+  isValidWebhookToken,
   parseFormParams,
   sayAndHangup,
   xmlResponse,
@@ -50,14 +53,20 @@ export async function POST(request: NextRequest) {
   const params = await parseFormParams(request);
   const signature = request.headers.get('x-twilio-signature');
   const date = request.nextUrl.searchParams.get('date') || getISTDate();
+  const webhookSecret = getWebhookSecret();
+  const token = request.nextUrl.searchParams.get('t');
+  const tokenValid = webhookSecret
+    ? isValidWebhookToken(webhookSecret, 'collect', date, token)
+    : false;
+  const signatureValid = isValidTwilioSignature({ authToken, signature, url, params });
 
-  if (!isValidTwilioSignature({ authToken, signature, url, params })) {
-    console.warn('Twilio collect webhook: invalid signature');
+  if (!signatureValid && !tokenValid) {
+    console.warn('Twilio collect webhook: invalid signature and invalid URL token');
     try {
       const rejected = await getApprovalByDate(date);
       if (rejected) {
         await updateApproval(rejected.id, {
-          last_error: `collect_webhook_bad_signature (url=${url.slice(0, 160)})`,
+          last_error: `collect_webhook_rejected (url=${url.slice(0, 160)})`,
         });
       }
     } catch {
@@ -144,12 +153,16 @@ export async function POST(request: NextRequest) {
       // best effort only
     }
     const origin = getPublicOrigin(request);
-    const collectUrl = `${origin}/api/twilio/collect?date=${encodeURIComponent(date)}&round=2`;
+    const collectToken = webhookSecret
+      ? createWebhookToken(webhookSecret, 'collect', date)
+      : '';
+    const collectUrl = `${origin}/api/twilio/collect?date=${encodeURIComponent(date)}&round=2&t=${collectToken}`;
     const phrase = escapeXml(getApprovalPhrase());
     const voice = `voice="${TWILIO_VOICE}" language="${TWILIO_LANGUAGE}"`;
+    const gatherAttrs = `input="speech" language="${TWILIO_LANGUAGE}" speechModel="phone_call" speechTimeout="auto" timeout="8" hints="${phrase}, cancel"`;
     const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-  <Gather input="speech" ${voice} speechModel="phone_call" speechTimeout="auto" timeout="8" hints="${phrase}, cancel" action="${escapeXml(collectUrl)}" method="POST">
+  <Gather ${gatherAttrs} action="${escapeXml(collectUrl)}" method="POST">
     <Say ${voice}>I did not catch that. Say ${phrase}, to approve. Or say cancel, to reject.</Say>
   </Gather>
   <Say ${voice}>No valid response received. Goodbye.</Say>

@@ -157,6 +157,40 @@ export function diagnoseTwilioSignature(options: {
   );
 }
 
+/**
+ * Signed-URL token used on the webhook URLs we hand to Twilio
+ * (/api/twilio/voice?...&t=..., /api/twilio/collect?...&t=...).
+ *
+ * Twilio's X-Twilio-Signature header was observed missing on trial-account
+ * webhooks, so the routes accept EITHER a valid Twilio signature OR this
+ * HMAC-SHA256 token. The secret is server-side only (CRON_SECRET).
+ */
+export function getWebhookSecret(): string | null {
+  return cleanEnv('WEBHOOK_TOKEN_SECRET') || cleanEnv('CRON_SECRET') || cleanEnv('TWILIO_AUTH_TOKEN');
+}
+
+export function createWebhookToken(
+  secret: string,
+  scope: 'voice' | 'collect',
+  date: string
+): string {
+  return crypto.createHmac('sha256', secret).update(`${scope}:${date}`, 'utf8').digest('hex');
+}
+
+export function isValidWebhookToken(
+  secret: string,
+  scope: 'voice' | 'collect',
+  date: string,
+  token: string | null | undefined
+): boolean {
+  if (!token) return false;
+  const expected = createWebhookToken(secret, scope, date);
+  const a = Buffer.from(expected, 'utf8');
+  const b = Buffer.from(token, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
 /** Escape text for XML/TwiML content and attribute values. */
 export function escapeXml(value: string): string {
   return String(value)

@@ -12,7 +12,13 @@ import {
   updateApproval,
   type PublishApprovalRow,
 } from '@/lib/approvals';
-import { getPublicOrigin, getTwilioConfig, placeApprovalCall } from '@/lib/twilio';
+import {
+  createWebhookToken,
+  getPublicOrigin,
+  getTwilioConfig,
+  getWebhookSecret,
+  placeApprovalCall,
+} from '@/lib/twilio';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -195,8 +201,14 @@ async function handle(request: NextRequest): Promise<NextResponse> {
     return json({ ok: false, date, error: 'twilio_not_configured' }, 500);
   }
 
+  const webhookSecret = getWebhookSecret();
+  if (!webhookSecret) {
+    return json({ ok: false, date, error: 'webhook_secret_not_configured' }, 500);
+  }
+
   const origin = getPublicOrigin(request);
-  const voiceUrl = `${origin}/api/twilio/voice?date=${encodeURIComponent(date)}`;
+  const voiceToken = createWebhookToken(webhookSecret, 'voice', date);
+  const voiceUrl = `${origin}/api/twilio/voice?date=${encodeURIComponent(date)}&t=${voiceToken}`;
 
   let callSid: string;
   try {
