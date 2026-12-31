@@ -55,8 +55,11 @@ export async function POST(request: NextRequest) {
       const rejected = await getApprovalByDate(date);
       if (rejected) {
         const diag = diagnoseTwilioSignature({ authToken, signature, url, rawBody, parsed: params });
+        const headerKeys = [...request.headers.keys()].sort().join(',');
         await updateApproval(rejected.id, {
-          last_error: `voice_webhook_bad_signature ${diag} url=${url.slice(0, 160)}`,
+          last_error:
+            `voice_webhook_bad_signature ${diag} sigLen=${(signature || '').length} ` +
+            `hdrs=[${headerKeys.slice(0, 400)}] url=${url.slice(0, 160)}`,
         });
       }
     } catch {
