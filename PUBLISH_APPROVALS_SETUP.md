@@ -120,9 +120,19 @@ REVOKE ALL ON TABLE publish_approvals FROM anon, authenticated;
 ### Spoken approval rules (phrase only)
 
 - Speech input only (`<Gather input="speech">`); keypress/DTMF is never accepted.
-- Approval requires the **exact normalized phrase** (`APPROVAL_PHRASE`, default
-  `publish article now`): lowercase, punctuation stripped, whitespace collapsed,
-  full-string match. "Please don't publish article now" does **not** match.
+- Approval phrase: `APPROVAL_PHRASE` (default `publish article now`), with natural variants.
+  Case, punctuation and spacing are ignored, and these are **accepted**:
+  - `publish article now`
+  - `publish the article now` / `publish the article` / `publish article`
+  - `publish article now please` / `please publish article now`
+  - `yes publish article now` / `okay go ahead and publish the article now`
+  - `can you publish the article now please`
+- **Negation guard:** any explicit negative/cancel word (`don't`, `do not`,
+  `not`, `never`, `no`, `cannot`, `stop`, `cancel`, `reject`, `abort`, `wait`,
+  `hold on`) makes the utterance **rejected** — "Please don't publish article now"
+  can never approve.
+- **Rejected** is also set by `cancel`, `cancel it`, `reject`, `reject it`
+  (polite forms like `please cancel` too) and stops all further calls for the day.
 - One reprompt per call if the speech is not recognized.
 
 ---

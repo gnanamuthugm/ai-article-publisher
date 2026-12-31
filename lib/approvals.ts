@@ -78,18 +78,85 @@ export function normalizeSpeech(value: string): string {
 const CANCEL_PHRASES = new Set(['cancel', 'cancel it', 'reject', 'reject it']);
 
 /**
- * Phrase-only decision:
- *  - exact normalized spoken phrase -> 'approved'
- *  - exact 'cancel' variants         -> 'rejected'
- *  - anything else (or empty)        -> null (reprompt)
+ * Explicit negative / cancel intent. Checked BEFORE approval matching so a
+ * phrase like "don't publish article now" can never approve.
+ */
+const NEGATION_RE =
+  /\b(don'?t|do not|dont|not|never|cannot|can'?t|stop|no|reject|cancel|abort|wait|hold on|no need)\b/i;
+
+/** Polite / conversational filler words ignored around the approval phrase. */
+const FILLER_TOKENS = new Set([
+  'please', 'pls', 'yes', 'yeah', 'yep', 'ok', 'okay', 'sure', 'go', 'ahead',
+  'and', 'can', 'could', 'would', 'will', 'you', 'u', 'just', 'kindly',
+  'hello', 'hey', 'hi', 'so', 'right',
+]);
+
+/** Optional words that may be added/omitted anywhere in the approval phrase. */
+const OPTIONAL_TOKENS = new Set(['the', 'a', 'an', 'now']);
+
+function coreTokens(text: string, stripFillers: boolean): string {
+  const tokens = normalizeSpeech(text).split(' ').filter(Boolean);
+  return tokens
+    .filter((token) => !OPTIONAL_TOKENS.has(token))
+    .filter((token) => !(stripFillers && FILLER_TOKENS.has(token)))
+    .join(' ');
+}
+
+/**
+ * Speech decision (phrase only):
+ *  - approval phrase (exact, or natural variants like "please publish the
+ *    article now") with no negating words -> 'approved'
+ *  - "cancel" / "reject" variants or explicit negation ("don't publish...") -> 'rejected'
+ *  - anything else (or empty) -> null (reprompt)
  */
 export function classifySpeech(speech: string): 'approved' | 'rejected' | null {
+  const raw = String(speech || '').toLowerCase().trim();
   const text = normalizeSpeech(speech);
   if (!text) return null;
+
+  // Never approve anything containing a negative/cancel word.
+  if (NEGATION_RE.test(raw)) return 'rejected';
+
+  const bareSpeech = normalizeSpeech(text);
+  if (CANCEL_PHRASES.has(bareSpeech)) return 'rejected';
+  const speechCoreForCancel = text
+    .split(' ')
+    .filter((token) => !FILLER_TOKENS.has(token))
+    .join(' ');
+  if (CANCEL_PHRASES.has(speechCoreForCancel)) return 'rejected';
+
   const phrase = normalizeSpeech(getApprovalPhrase());
-  if (phrase && text === phrase) return 'approved';
-  if (CANCEL_PHRASES.has(text)) return 'rejected';
+  if (!phrase) return null;
+
+  // Exact phrase always works (even for custom APPROVAL_PHRASE values).
+  if (text === phrase) return 'approved';
+
+  // Natural variants: ignore polite fillers + optional "the"/"now".
+  const phraseCore = coreTokens(phrase, false);
+  const speechCore = coreTokens(text, true);
+  if (phraseCore && speechCore === phraseCore) return 'approved';
+
   return null;
+}
+
+/** Speech-recognition hints: the phrase plus common natural variants. */
+export function getApprovalHints(): string {
+  const phrase = normalizeSpeech(getApprovalPhrase());
+  const variants = new Set<string>([phrase]);
+  const core = coreTokens(phrase, false);
+  if (core) {
+    const words = core.split(' ');
+    const last = words[words.length - 1];
+    variants.add(`${phrase} please`);
+    variants.add(`please ${phrase}`);
+    variants.add(`publish the article now`);
+    variants.add(`publish the article`);
+    variants.add(`publish article`);
+    variants.add(`yes ${phrase}`);
+    variants.add(`go ahead and ${phrase}`);
+    if (last !== 'article') variants.add(core);
+  }
+  return [...variants].filter(Boolean).join(', ') + ', cancel';
 }
 
 function getSupabaseAdmin(): SupabaseClient | null {

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
   getApprovalByDate,
+  getApprovalHints,
   getApprovalPhrase,
   getISTDate,
   updateApproval,
@@ -106,8 +107,9 @@ export async function POST(request: NextRequest) {
   const collectToken = createWebhookToken(webhookSecret, 'collect', date);
   const collectUrl = `${origin}/api/twilio/collect?date=${encodeURIComponent(date)}&round=1&t=${collectToken}`;
   const phrase = escapeXml(getApprovalPhrase());
+  const hints = escapeXml(getApprovalHints());
   const voice = `voice="${TWILIO_VOICE}" language="${TWILIO_LANGUAGE}"`;
-  const gatherAttrs = `input="speech" language="${TWILIO_LANGUAGE}" speechModel="phone_call" speechTimeout="auto" timeout="8" hints="${phrase}, cancel"`;
+  const gatherAttrs = `input="speech" language="${TWILIO_LANGUAGE}" speechModel="phone_call" speechTimeout="auto" timeout="8" hints="${hints}"`;
 
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
