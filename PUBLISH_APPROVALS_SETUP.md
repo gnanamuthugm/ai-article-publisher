@@ -194,7 +194,7 @@ curl -X POST "https://api.github.com/repos/gnanamuthugm/ai-article-publisher/dis
 | `approval-call.yml` fails with `HTTP 401` | Vercel `CRON_SECRET` and GitHub Actions secret `CRON_SECRET` differ. Set the same value in both and redeploy Vercel. |
 | `HTTP 500 {"error":"cron_not_configured"}` | `CRON_SECRET` missing in Vercel → add + Redeploy. |
 | `HTTP 500 {"error":"twilio_not_configured"}` | One of `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`, `APPROVER_PHONE_NUMBER` is missing in Vercel → add + Redeploy. |
-| `HTTP 502 {"error":"twilio_call_failed", ...}` | Check Vercel logs / Twilio Console → Monitor → Calls. Trial account must call a **verified** caller ID; check Voice → Geo permissions includes India. |
+| `HTTP 502 {"error":"twilio_call_failed", ...}` | Check Vercel logs / Twilio Console → Monitor → Calls. Trial account must call a **verified** caller ID; check Voice → Geo permissions includes India. If the detail says `trial accounts have limited parameter access`, the call request included parameters a trial account disallows — the code sends only `To`/`From`/`Url` for this reason. |
 | `action: skipped, reason: no_article_today` | No article dated today (IST) in `data/articles.json` (rest day, or 07:30 IST generation failed). |
 | `action: skipped, reason: already_posted` | `data/linkedin-posts.json` already has today's post. |
 | Voice/collect webhooks return `403 Forbidden` | `X-Twilio-Signature` failed: `TWILIO_AUTH_TOKEN` in Vercel must be the same account's Auth Token, and the public URL must match the URL Twilio requested (don't open these routes via a different domain). |

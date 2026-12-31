@@ -157,12 +157,14 @@ export async function placeApprovalCall(
   config: TwilioConfig,
   options: { url: string }
 ): Promise<{ callSid: string; status: string | null }> {
+  // Trial accounts reject extra parameters (e.g. Timeout) with:
+  // "Invalid or disallowed parameters provided - trial accounts have limited
+  // parameter access". Send only the minimal trio the Twilio Console itself
+  // uses (To/From/Url); Twilio defaults Method to POST and Timeout to 60s.
   const body = new URLSearchParams({
     To: config.approverPhone,
     From: config.fromNumber,
     Url: options.url,
-    Method: 'POST',
-    Timeout: '35',
   });
 
   const auth = Buffer.from(`${config.accountSid}:${config.authToken}`, 'utf8').toString('base64');
