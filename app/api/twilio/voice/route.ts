@@ -8,12 +8,12 @@ import {
 import {
   TWILIO_LANGUAGE,
   TWILIO_VOICE,
+  diagnoseTwilioSignature,
   escapeXml,
   getPublicOrigin,
   getRequestUrl,
   getTwilioAuthToken,
   isValidTwilioSignature,
-  parseFormParams,
   sayAndHangup,
   xmlResponse,
 } from '@/lib/twilio';
@@ -35,7 +35,15 @@ export async function POST(request: NextRequest) {
   }
 
   const url = getRequestUrl(request);
-  const params = await parseFormParams(request);
+  const rawBody = await request.text();
+  const params: Record<string, string> = {};
+  try {
+    for (const [key, value] of new URLSearchParams(rawBody)) {
+      if (params[key] === undefined) params[key] = value;
+    }
+  } catch {
+    // malformed body -> empty params
+  }
   const signature = request.headers.get('x-twilio-signature');
   const date = request.nextUrl.searchParams.get('date') || getISTDate();
 
@@ -46,8 +54,9 @@ export async function POST(request: NextRequest) {
     try {
       const rejected = await getApprovalByDate(date);
       if (rejected) {
+        const diag = diagnoseTwilioSignature({ authToken, signature, url, rawBody, parsed: params });
         await updateApproval(rejected.id, {
-          last_error: `voice_webhook_bad_signature (url=${url.slice(0, 160)})`,
+          last_error: `voice_webhook_bad_signature ${diag} url=${url.slice(0, 160)}`,
         });
       }
     } catch {

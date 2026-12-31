@@ -86,6 +86,77 @@ export function isValidTwilioSignature(options: {
   return crypto.timingSafeEqual(a, b);
 }
 
+/**
+ * Debug helper: when a Twilio signature does not validate, try common URL /
+ * parameter encodings and report which (if any) matches. Never exposes the
+ * auth token or signature — only variant labels, param key names and lengths.
+ */
+export function diagnoseTwilioSignature(options: {
+  authToken: string;
+  signature: string | null | undefined;
+  url: string;
+  rawBody: string;
+  parsed: Record<string, string>;
+}): string {
+  const { authToken, signature, url, rawBody, parsed } = options;
+  if (!signature) return `keys=[${Object.keys(parsed).sort().join(',')}] bodyLen=${rawBody.length} sig=missing`;
+  const matches: string[] = [];
+  const check = (name: string, u: string, p: Record<string, string>, algo: 'sha1' | 'sha256' = 'sha1') => {
+    try {
+      const data = Object.keys(p)
+        .sort()
+        .reduce((acc, key) => acc + key + (p[key] ?? ''), u);
+      const digest = crypto.createHmac(algo, authToken).update(Buffer.from(data, 'utf8')).digest('base64');
+      if (digest === signature) matches.push(name);
+    } catch {
+      // ignore variant errors
+    }
+  };
+
+  const noQuery = url.split('?')[0];
+  let query: Record<string, string> = {};
+  try {
+    const search = new URL(url).searchParams;
+    query = Object.fromEntries(search.entries());
+  } catch {
+    query = {};
+  }
+  const merged = { ...query, ...parsed };
+  const mergedParsedWins = { ...parsed, ...query };
+  const rawPairs: Record<string, string> = {};
+  rawBody
+    .split('&')
+    .filter(Boolean)
+    .forEach((pair) => {
+      const idx = pair.indexOf('=');
+      const key = idx < 0 ? pair : pair.slice(0, idx);
+      const val = idx < 0 ? '' : pair.slice(idx + 1);
+      if (rawPairs[key] === undefined) rawPairs[key] = val;
+    });
+
+  const variants: Array<[string, string, Record<string, string>]> = [
+    ['url+parsed', url, parsed],
+    ['noquery+parsed', noQuery, parsed],
+    ['url+empty', url, {}],
+    ['noquery+empty', noQuery, {}],
+    ['url+mergedquery', url, merged],
+    ['noquery+mergedquery', noQuery, merged],
+    ['url+mergedquery2', url, mergedParsedWins],
+    ['noquery+rawencoded', noQuery, rawPairs],
+    ['url+rawencoded', url, rawPairs],
+    ['http+parsed', url.replace(/^https:/, 'http:'), parsed],
+    ['http+rawencoded', noQuery.replace(/^https:/, 'http:'), rawPairs],
+  ];
+  for (const [name, u, p] of variants) {
+    check(name, u, p, 'sha1');
+    check(`${name}:sha256`, u, p, 'sha256');
+  }
+  return (
+    `keys=[${Object.keys(parsed).sort().join(',')}] bodyLen=${rawBody.length} ` +
+    `match=[${matches.join('|') || 'none'}] rawFirst=${rawBody.slice(0, 40).replace(/[^A-Za-z0-9=&%_+.-]/g, '?')}`
+  );
+}
+
 /** Escape text for XML/TwiML content and attribute values. */
 export function escapeXml(value: string): string {
   return String(value)
