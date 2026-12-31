@@ -49,12 +49,23 @@ export async function POST(request: NextRequest) {
   const url = getRequestUrl(request);
   const params = await parseFormParams(request);
   const signature = request.headers.get('x-twilio-signature');
+  const date = request.nextUrl.searchParams.get('date') || getISTDate();
+
   if (!isValidTwilioSignature({ authToken, signature, url, params })) {
     console.warn('Twilio collect webhook: invalid signature');
+    try {
+      const rejected = await getApprovalByDate(date);
+      if (rejected) {
+        await updateApproval(rejected.id, {
+          last_error: `collect_webhook_bad_signature (url=${url.slice(0, 160)})`,
+        });
+      }
+    } catch {
+      // best effort only
+    }
     return new NextResponse('Forbidden', { status: 403 });
   }
 
-  const date = request.nextUrl.searchParams.get('date') || getISTDate();
   const round = request.nextUrl.searchParams.get('round') === '2' ? 2 : 1;
   const speech = (params.SpeechResult || '').trim();
 
@@ -125,6 +136,13 @@ export async function POST(request: NextRequest) {
 
   // No match (silence, wrong phrase, or keypress-only input).
   if (round === 1) {
+    try {
+      await updateApproval(row.id, {
+        last_error: `speech_round1_miss:${speech.slice(0, 80) || '(empty)'}`,
+      });
+    } catch {
+      // best effort only
+    }
     const origin = getPublicOrigin(request);
     const collectUrl = `${origin}/api/twilio/collect?date=${encodeURIComponent(date)}&round=2`;
     const phrase = escapeXml(getApprovalPhrase());
@@ -142,7 +160,9 @@ export async function POST(request: NextRequest) {
 
   // Second miss: this call attempt fails; the next scheduled call will retry.
   try {
-    await updateApproval(row.id, { last_error: 'speech_not_matched' });
+    await updateApproval(row.id, {
+      last_error: `speech_not_matched:${speech.slice(0, 80) || '(empty)'}`,
+    });
   } catch {
     // best effort
   }

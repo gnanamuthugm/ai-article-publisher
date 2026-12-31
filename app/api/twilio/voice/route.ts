@@ -3,6 +3,7 @@ import {
   getApprovalByDate,
   getApprovalPhrase,
   getISTDate,
+  updateApproval,
 } from '@/lib/approvals';
 import {
   TWILIO_LANGUAGE,
@@ -36,12 +37,24 @@ export async function POST(request: NextRequest) {
   const url = getRequestUrl(request);
   const params = await parseFormParams(request);
   const signature = request.headers.get('x-twilio-signature');
+  const date = request.nextUrl.searchParams.get('date') || getISTDate();
+
   if (!isValidTwilioSignature({ authToken, signature, url, params })) {
     console.warn('Twilio voice webhook: invalid signature');
+    // Diagnostic breadcrumb (visible via /api/approvals/status): tells us the
+    // webhook WAS reached from Twilio but signature validation rejected it.
+    try {
+      const rejected = await getApprovalByDate(date);
+      if (rejected) {
+        await updateApproval(rejected.id, {
+          last_error: `voice_webhook_bad_signature (url=${url.slice(0, 160)})`,
+        });
+      }
+    } catch {
+      // best effort only
+    }
     return new NextResponse('Forbidden', { status: 403 });
   }
-
-  const date = request.nextUrl.searchParams.get('date') || getISTDate();
 
   let row;
   try {
@@ -53,6 +66,11 @@ export async function POST(request: NextRequest) {
 
   if (!row) {
     return xmlResponse(sayAndHangup('No approval request was found for today. Goodbye.'));
+  }
+  try {
+    await updateApproval(row.id, { last_error: 'voice_webhook_ok' });
+  } catch {
+    // best effort only
   }
   if (row.status === 'approved' || row.status === 'rejected' || row.status === 'expired') {
     return xmlResponse(sayAndHangup('This approval request has already been handled. Goodbye.'));
