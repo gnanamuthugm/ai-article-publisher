@@ -1,5 +1,42 @@
 [
   {
+    "date": "2027-01-01",
+    "topic": "Sharding vs Replication in Databases",
+    "postId": "18165243226508701",
+    "caption": "Unlock database scalability! 🚀 Sharding distributes data, replication ensures redundancy. Learn when to use each for peak performance. Swipe up for the quiz!\n\n━━━━━━━━━━━━━━━━━━━━━━\n🧠 QUIZ TIME!\n━━━",
+    "imageUrls": [
+      "https://i.ibb.co/xq2stZbJ/d21e9f615be8.jpg",
+      "https://i.ibb.co/DHdK6V2W/4286b6c4d2ce.jpg"
+    ],
+    "quiz": {
+      "question": "Which technique primarily addresses the issue of a database becoming too large to manage on a single server?",
+      "options": [
+        {
+          "label": "A",
+          "text": "Replication",
+          "correct": false
+        },
+        {
+          "label": "B",
+          "text": "Clustering",
+          "correct": false
+        },
+        {
+          "label": "C",
+          "text": "Sharding",
+          "correct": true
+        },
+        {
+          "label": "D",
+          "text": "Caching",
+          "correct": false
+        }
+      ],
+      "explanation": "Sharding is specifically designed to break down a massive dataset into smaller, more manageable pieces spread across multiple database instances, thus addressing the limitations of a single server."
+    },
+    "postedAt": "2027-01-01T12:00:04.164Z"
+  },
+  {
     "date": "2026-12-29",
     "topic": "REST API vs GraphQL vs gRPC",
     "postId": "17984037621005450",
