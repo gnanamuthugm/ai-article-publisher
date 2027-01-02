@@ -531,7 +531,7 @@ function saveArticles(articles) {
 }
 
 async function main() {
-  console.log(`\n🚀 CCAIP Blog Generator [PRODUCTION — alternate days]\n`);
+  console.log(`\n🚀 CCAIP Blog Generator [PRODUCTION — every 4 days, 2027-01-01 anchor]\n`);
 
   // ── LinkedIn publish day gate (every 4 days) ──
   if (!isPublishDay()) {
