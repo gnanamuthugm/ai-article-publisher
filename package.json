@@ -9,8 +9,13 @@
     "lint": "eslint",
     "generate:daily": "node scripts/generate-daily-blog.js",
     "post:linkedin": "node scripts/post-to-linkedin.js",
+    "plan:instagram": "node scripts/import-instagram-plan.js",
+    "plan:instagram:enrich": "node scripts/enrich-instagram-quizzes.js",
+    "plan:instagram:future": "node scripts/generate-instagram-plan.js",
+    "post:instagram:slot": "node scripts/post-instagram-slot.js",
+    "test:images": "node scripts/test-image-providers.js",
     "post:instagram": "node scripts/post-to-instagram.js",
-    "publish:all": "node scripts/generate-daily-blog.js && node scripts/post-to-linkedin.js && node scripts/post-to-instagram.js",
+    "publish:all": "node scripts/generate-daily-blog.js && node scripts/post-to-linkedin.js",
     "db:backfill": "node scripts/backfill-db.js"
   },
   "dependencies": {

@@ -1,21 +1,33 @@
 name: CCAIP Blog Publisher (Every 4 Days)
 
-# Generates the blog article only (article for today's IST date, on publish days).
-# Publishing to LinkedIn + Instagram is gated behind the Twilio voice-call
-# approval gate:
-#   - approval-call.yml  -> places the approval call (09:30 / 11:30 / 13:30 IST)
-#   - publish-approved.yml -> posts to LinkedIn, then Instagram, after approval
-# Nothing is posted from this workflow.
+# Generates the blog article for today's IST date (nothing is posted here).
+#
+# Schedule:
+#   - Primary: external scheduler (cron-job.org) calls
+#     /api/cron/generate-article at 07:00 IST (01:30 UTC) daily.
+#     The route dispatches `generate-article` -> this workflow runs immediately.
+#   - Backup: the daily GitHub cron below (the generator itself only creates an
+#     article on LinkedIn days: every 4 days, anchored on 2027-01-01 IST, so on
+#     other days it exits without changes).
+#
+# Publishing to LinkedIn is gated behind the Twilio voice-call approval:
+#   - approval-call.yml   -> approval calls at 11:30 / 13:30 / 15:30 IST
+#   - publish-approved.yml -> posts to LinkedIn after approval
+# Instagram runs independently in instagram-daily.yml (no approval needed).
 
 on:
+  repository_dispatch:
+    types: [generate-article]
+
   schedule:
-    - cron: '0 2 */4 * *'
+    # Backup only — GitHub cron is often 5+ hours late; primary is the external
+    # scheduler hitting /api/cron/generate-article at 07:00 IST.
+    - cron: '0 2 * * *'
 
   workflow_dispatch:
 
-# Prevent duplicate runs on the same day
 concurrency:
-  group: daily-publish-${{ github.run_id }}
+  group: daily-article
   cancel-in-progress: false
 
 jobs:
@@ -45,6 +57,17 @@ jobs:
           UNSPLASH_ACCESS_KEY: ${{ secrets.UNSPLASH_ACCESS_KEY }}
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+          IMGBB_API_KEY: ${{ secrets.IMGBB_API_KEY }}
+          # AI cover fallback (when no never-used Unsplash photo is available)
+          GEMINI_IMAGE_API_KEY: ${{ secrets.GEMINI_IMAGE_API_KEY }}
+          GEMINI_IMAGE_MODEL: ${{ secrets.GEMINI_IMAGE_MODEL }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_IMAGE_MODEL: ${{ secrets.CLOUDFLARE_IMAGE_MODEL }}
+          POLLINATIONS_API_KEY: ${{ secrets.POLLINATIONS_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          OPENROUTER_IMAGE_MODEL: ${{ secrets.OPENROUTER_IMAGE_MODEL }}
+          IMAGE_PROVIDER_ORDER: ${{ vars.IMAGE_PROVIDER_ORDER }}
         run: |
           echo "=== TODAY'S DATE (UTC): $(date) ==="
           echo "=== IST DATE: $(TZ='Asia/Kolkata' date) ==="
@@ -54,6 +77,19 @@ jobs:
         run: |
           git config user.name "CCAIP Daily Bot"
           git config user.email "bot@ccaip-daily.com"
-          git add data/articles.json data/publish-state.json content/articles/ || true
-          git diff --staged --quiet || git commit -m "📚 article: $(TZ='Asia/Kolkata' date +'%Y-%m-%d')"
-          git push origin main
+          git add data/articles.json data/publish-state.json data/used-images.json content/articles/ || true
+          if git diff --staged --quiet; then
+            echo "No changes to commit."
+            exit 0
+          fi
+          git commit -m "📚 article: $(TZ='Asia/Kolkata' date +'%Y-%m-%d')"
+          for attempt in 1 2 3; do
+            if git pull --rebase origin main && git push origin main; then
+              echo "Pushed on attempt $attempt"
+              exit 0
+            fi
+            echo "Push attempt $attempt failed — retrying..."
+            sleep $((attempt * 5))
+          done
+          echo "::error::Failed to push article commit after 3 attempts"
+          exit 1

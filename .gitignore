@@ -39,3 +39,11 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# generated social media images
+# Instagram images are hosted on imgbb (only their URLs are logged); keep local
+# renders out of git so the repo does not grow by ~10 MB/day.
+data/instagram-images/
+data/image-tests/
+# LinkedIn cards are committed only as data/linkedin-images/<YYYY-MM-DD>.jpg
+data/linkedin-images/preview-*

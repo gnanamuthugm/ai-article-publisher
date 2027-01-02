@@ -53,8 +53,10 @@ function errorMessage(error: unknown): string {
  * POST (or GET) /api/cron/publish-call
  *
  * Protected by CRON_SECRET (Authorization: Bearer <secret> or x-cron-secret).
- * Called by .github/workflows/approval-call.yml at 9:30 / 11:30 / 13:30 IST
- * (plus a 15:30 IST expiry sweep).
+ * Called at 11:30 / 13:30 / 15:30 IST (06:00 / 08:00 / 10:00 UTC) for the
+ * three call attempts, plus a 17:30 IST (12:00 UTC) expiry sweep. Primary
+ * trigger is the external scheduler (cron-job.org); approval-call.yml is the
+ * backup.
  *
  * Optional JSON body: { "test": true } (or ?test=1) places a test call even on
  * a rest day / without an article. Test approvals are flagged is_test=true and

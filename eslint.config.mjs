@@ -13,6 +13,13 @@ const eslintConfig = defineConfig([
     "build/**",
     "next-env.d.ts",
   ]),
+  {
+    // Plain Node.js (CommonJS) automation scripts + the shared CJS schedule helper
+    files: ["scripts/**/*.js", "lib/publish-schedule.js"],
+    rules: {
+      "@typescript-eslint/no-require-imports": "off",
+    },
+  },
 ]);
 
 export default eslintConfig;

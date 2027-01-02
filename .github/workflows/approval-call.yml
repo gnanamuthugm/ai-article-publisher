@@ -1,21 +1,28 @@
 name: Publish Approval Call
 
-# Voice-call approval gate (Twilio):
-#   - 09:30 IST  (04:00 UTC): first approval call
-#   - 11:30 IST  (06:00 UTC): retry 2
-#   - 13:30 IST  (08:00 UTC): retry 3
-#   - 15:30 IST  (10:00 UTC): expiry sweep (marks the day expired after 3 misses)
+# Voice-call approval gate (Twilio) — 3 call attempts, all in the afternoon:
+#   - 11:30 IST  (06:00 UTC): call attempt 1
+#   - 13:30 IST  (08:00 UTC): call attempt 2
+#   - 15:30 IST  (10:00 UTC): call attempt 3
+#   - 17:30 IST  (12:00 UTC): expiry sweep (marks the day expired after 3 misses)
 #
-# No article / LinkedIn already posted today -> the endpoint skips the call.
-# The endpoint itself checks eligibility; this workflow only triggers it.
-# GitHub Actions cron can start 5-15 minutes late.
+# No article / LinkedIn already posted today / not a LinkedIn day -> the
+# endpoint skips the call automatically.
+#
+# TIMING NOTE: GitHub Actions schedule is a BACKUP only (it has been observed
+# firing 5+ hours late). For exact IST timing, configure cron-job.org (or any
+# scheduler) to POST https://ai-article-publisher.vercel.app/api/cron/publish-call
+# at 06:00 / 08:00 / 10:00 / 12:00 UTC with header:
+#   Authorization: Bearer <CRON_SECRET>
+# The endpoint is idempotent (8-minute cooldown + max 3 attempts), so both the
+# external scheduler and this workflow can call it safely.
 
 on:
   schedule:
-    - cron: '0 4 * * *'
     - cron: '0 6 * * *'
     - cron: '0 8 * * *'
     - cron: '0 10 * * *'
+    - cron: '0 12 * * *'
   workflow_dispatch:
     inputs:
       test:

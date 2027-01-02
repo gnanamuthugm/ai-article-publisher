@@ -4,13 +4,19 @@ const { default: path } = await import('node:path');
 const { GoogleGenAI } = await import('@google/genai');
 const { default: dotenv } = await import('dotenv');
 dotenv.config({ path: '.env.local' });
+const { isLinkedInDay } = require('../lib/publish-schedule.js');
+const { generateIllustration, buildIllustrationPrompt } = require('./lib/image-provider.js');
+const { renderLinkedInCard } = require('./lib/linkedin-image.js');
 
-const MODEL = 'gemini-2.5-flash-preview-04-17'; // Free tier: higher quota than 2.0-flash
+// Old preview model 'gemini-2.5-flash-preview-04-17' was retired, so every post
+// silently fell back to the template teaser. Use the stable GA model.
+const MODEL = (process.env.LINKEDIN_GEMINI_MODEL || 'gemini-2.5-flash-lite').trim();
 
 const ARTICLES_PATH = path.join(process.cwd(), 'data', 'articles.json');
 const LINKEDIN_LOG_PATH = path.join(process.cwd(), 'data', 'linkedin-posts.json');
+const LINKEDIN_IMAGES_DIR = path.join(process.cwd(), 'data', 'linkedin-images');
 
-const BLOG_BASE_URL = process.env.BLOG_BASE_URL || 'https://ai-article-publisher.vercel.app';
+const BLOG_BASE_URL = (process.env.BLOG_BASE_URL || 'https://ai-article-publisher.vercel.app').replace(/\/+$/, '');
 const LINKEDIN_ACCESS_TOKEN = process.env.LINKEDIN_ACCESS_TOKEN;
 const LINKEDIN_PERSON_URN = process.env.LINKEDIN_PERSON_URN;
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -119,9 +125,10 @@ function savePostLog(log) {
   fs.writeFileSync(LINKEDIN_LOG_PATH, JSON.stringify(log, null, 2), 'utf8');
 }
 
-// ── Upload image to LinkedIn and get image URN ──
-async function uploadImageToLinkedIn(imageUrl) {
+// ── Upload an image buffer to LinkedIn and get the image URN ──
+async function uploadImageBufferToLinkedIn(imageBuffer) {
   if (!LINKEDIN_ACCESS_TOKEN || !LINKEDIN_PERSON_URN) return null;
+  if (!imageBuffer || !imageBuffer.length) return null;
 
   try {
     // Step 1: Register image upload
@@ -145,7 +152,7 @@ async function uploadImageToLinkedIn(imageUrl) {
     });
 
     if (!registerRes.ok) {
-      console.log('⚠️  Image register failed — posting without image');
+      console.log(`⚠️  Image register failed (HTTP ${registerRes.status}) — posting without image`);
       return null;
     }
 
@@ -155,23 +162,19 @@ async function uploadImageToLinkedIn(imageUrl) {
 
     if (!uploadUrl || !assetUrn) return null;
 
-    // Step 2: Download image from Unsplash
-    const imgRes = await fetch(imageUrl);
-    if (!imgRes.ok) return null;
-    const imgBuffer = await imgRes.arrayBuffer();
-
-    // Step 3: Upload image to LinkedIn
+    // Step 2: Upload image buffer to LinkedIn
     const uploadRes = await fetch(uploadUrl, {
       method: 'PUT',
       headers: {
         Authorization: `Bearer ${LINKEDIN_ACCESS_TOKEN}`,
         'Content-Type': 'image/jpeg',
       },
-      body: imgBuffer,
+      body: imageBuffer,
     });
 
     if (!uploadRes.ok) {
-      console.log('⚠️  Image upload failed — posting without image');
+      const detail = await uploadRes.text().catch(() => '');
+      console.log(`⚠️  Image upload failed (HTTP ${uploadRes.status}): ${detail.slice(0, 160)} — posting without image`);
       return null;
     }
 
@@ -181,6 +184,54 @@ async function uploadImageToLinkedIn(imageUrl) {
     console.log(`⚠️  Image upload error: ${e.message} — posting without image`);
     return null;
   }
+}
+
+/**
+ * Build a unique branded LinkedIn card: AI editorial background (provider
+ * chain) + crisp canvas overlay with title / insight / category.
+ * Saves the JPEG under data/linkedin-images/ for audit.
+ */
+async function generateLinkedInImage(article, today) {
+  let art = null;
+  try {
+    const prompt = buildIllustrationPrompt({
+      title: article.title,
+      category: article.categoryName || article.category,
+      kind: 'linkedin',
+      extra:
+        `Article hook: ${article.summary || ''}. Wide landscape hero illustration with dark negative space on the left for the headline.`,
+    });
+    art = await generateIllustration({
+      prompt,
+      width: 1200,
+      height: 630,
+      label: 'linkedin',
+    });
+  } catch (err) {
+    console.log(`⚠️  AI background failed (${String(err.message || err).slice(0, 120)}) — canvas-only card.`);
+    art = null;
+  }
+
+  const cardBuffer = await renderLinkedInCard({
+    article,
+    aiBuffer: art && art.buffer ? art.buffer : null,
+  });
+
+  let imagePath = null;
+  try {
+    if (!fs.existsSync(LINKEDIN_IMAGES_DIR)) fs.mkdirSync(LINKEDIN_IMAGES_DIR, { recursive: true });
+    const filePath = path.join(LINKEDIN_IMAGES_DIR, `${today}.jpg`);
+    fs.writeFileSync(filePath, cardBuffer);
+    imagePath = path.relative(process.cwd(), filePath).replace(/\\/g, '/');
+  } catch (err) {
+    console.log(`⚠️  Could not save LinkedIn image locally: ${err.message}`);
+  }
+
+  return {
+    buffer: cardBuffer,
+    imagePath,
+    background: art ? `${art.provider}:${art.model}` : 'canvas-only',
+  };
 }
 
 async function postToLinkedIn(teaserText, articleUrl, imageUrn, article) {
@@ -238,23 +289,21 @@ async function postToLinkedIn(teaserText, articleUrl, imageUrn, article) {
   return JSON.parse(responseText);
 }
 
-// IST date check — odd dates only (same as generate-daily-blog.js)
+// Every 4 days anchored on 2027-01-01 IST (shared helper — month boundary safe)
 function isPublishDay() {
-  const ist = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
-  return ist.getUTCDate() % 2 === 1;
+  return isLinkedInDay(getISTDate());
 }
 
 async function main() {
   console.log('\n📣 LinkedIn Auto-Post\n');
 
-  // ── Alternate day gate (must match generate-daily-blog.js) ──
+  const today = getISTDate();
+
+  // ── Publish day gate (must match generate-daily-blog.js) ──
   if (!isPublishDay()) {
-    console.log('📅 Today is a rest day (even date) — skipping LinkedIn post.');
-    console.log('⏭️  Next publish day is tomorrow.');
+    console.log(`📅 ${today} is not a LinkedIn publish day (every 4 days, Jan 1 anchor) — skipping.`);
     return;
   }
-
-  const today = getISTDate();
 
   const article = getTodaysArticle();
   if (!article) {
@@ -289,11 +338,20 @@ async function main() {
 
   const articleUrl = `${BLOG_BASE_URL}/en/blog/${article.slug}`;
 
-  // Try uploading article image to LinkedIn
+  // ── Unique AI + canvas branded card (never repeats stock photos) ──
   let imageUrn = null;
-  if (article.image) {
-    console.log(`\n🖼️  Uploading image to LinkedIn...`);
-    imageUrn = await uploadImageToLinkedIn(article.image);
+  let imageInfo = null;
+  try {
+    console.log('\n🎨 Generating branded LinkedIn image...');
+    imageInfo = await generateLinkedInImage(article, today);
+    if (imageInfo.imagePath) console.log(`🖼️  Branded card saved: ${imageInfo.imagePath} (background: ${imageInfo.background})`);
+    if (LINKEDIN_ACCESS_TOKEN && LINKEDIN_PERSON_URN) {
+      imageUrn = await uploadImageBufferToLinkedIn(imageInfo.buffer);
+    } else {
+      console.log('⚠️  No LinkedIn credentials — skipping image upload (simulated).');
+    }
+  } catch (err) {
+    console.log(`⚠️  LinkedIn image generation failed: ${String(err.message || err).slice(0, 140)} — posting text only.`);
   }
 
   let result;
@@ -320,9 +378,13 @@ async function main() {
     articleSlug: article.slug,
     articleTitle: article.title,
     postText: teaserText,
+    teaserModel: MODEL,
     articleUrl,
     linkedinPostId: result.id || 'simulated',
     hasImage: !!imageUrn,
+    imagePath: imageInfo ? imageInfo.imagePath : null,
+    imageBackground: imageInfo ? imageInfo.background : null,
+    imageKey: `ai-branded-${today}`,
     postedAt: new Date().toISOString(),
   };
 

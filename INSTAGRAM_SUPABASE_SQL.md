@@ -3,24 +3,59 @@
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- Instagram posts log (for the website + audit)
+--
+-- The pipeline now publishes 3 posts per day from data/instagram-plan.json:
+--   slot 1 = Carousel       slot 2 = Single Image       slot 3 = Quiz card
+-- One row per (date, slot). The quiz answer is stored ONLY here (never in the
+-- public caption), so the website / quiz analytics can reveal it later.
 -- ─────────────────────────────────────────────────────────────────────────────
 
 CREATE TABLE IF NOT EXISTS instagram_posts (
-  id              BIGSERIAL PRIMARY KEY,
-  date            DATE NOT NULL UNIQUE,
-  topic           TEXT NOT NULL,
-  post_id         TEXT,
-  caption         TEXT,
-  image_url_1     TEXT,
-  image_url_2     TEXT,
-  quiz_question   TEXT,
-  quiz_correct    TEXT,
-  posted_at       TIMESTAMPTZ DEFAULT NOW(),
-  created_at      TIMESTAMPTZ DEFAULT NOW()
+  id                  BIGSERIAL PRIMARY KEY,
+  date                DATE NOT NULL,
+  slot                INT NOT NULL DEFAULT 1,
+  plan_post_id        TEXT,
+  post_type           TEXT,
+  category            TEXT,
+  topic               TEXT NOT NULL,
+  post_id             TEXT,
+  caption             TEXT,
+  image_url_1         TEXT,
+  image_url_2         TEXT,
+  image_urls          JSONB,
+  quiz_question       TEXT,
+  quiz_correct        TEXT,
+  quiz_answer_index   INT,
+  quiz_explanation    TEXT,
+  posted_at           TIMESTAMPTZ DEFAULT NOW(),
+  created_at          TIMESTAMPTZ DEFAULT NOW()
 );
+
+-- ── Migrations for earlier installs (safe to re-run) ──────────────────────────
+-- The old table had `date DATE NOT NULL UNIQUE` (one Instagram post per day).
+-- The new pipeline posts 3 times per day, so that constraint must be removed
+-- and replaced by UNIQUE (date, slot).
+ALTER TABLE instagram_posts DROP CONSTRAINT IF EXISTS instagram_posts_date_key;
+ALTER TABLE instagram_posts ADD COLUMN IF NOT EXISTS slot INT NOT NULL DEFAULT 1;
+ALTER TABLE instagram_posts ADD COLUMN IF NOT EXISTS plan_post_id TEXT;
+ALTER TABLE instagram_posts ADD COLUMN IF NOT EXISTS post_type TEXT;
+ALTER TABLE instagram_posts ADD COLUMN IF NOT EXISTS category TEXT;
+ALTER TABLE instagram_posts ADD COLUMN IF NOT EXISTS image_urls JSONB;
+ALTER TABLE instagram_posts ADD COLUMN IF NOT EXISTS quiz_answer_index INT;
+ALTER TABLE instagram_posts ADD COLUMN IF NOT EXISTS quiz_explanation TEXT;
+ALTER TABLE instagram_posts ALTER COLUMN topic DROP NOT NULL;
+
+-- One row per Instagram post (date + slot)
+CREATE UNIQUE INDEX IF NOT EXISTS instagram_posts_date_slot_key
+  ON instagram_posts(date, slot);
+-- Each plan row (e.g. DE-001-1) is published at most once
+CREATE UNIQUE INDEX IF NOT EXISTS instagram_posts_plan_post_id_key
+  ON instagram_posts(plan_post_id)
+  WHERE plan_post_id IS NOT NULL;
 
 -- Index for fast date lookups
 CREATE INDEX IF NOT EXISTS idx_instagram_posts_date ON instagram_posts(date DESC);
+CREATE INDEX IF NOT EXISTS idx_instagram_posts_slot ON instagram_posts(date DESC, slot);
 
 -- Enable Row Level Security
 ALTER TABLE instagram_posts ENABLE ROW LEVEL SECURITY;

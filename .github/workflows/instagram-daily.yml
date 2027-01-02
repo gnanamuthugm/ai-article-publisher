@@ -1,0 +1,139 @@
+name: Instagram Daily Posts (3 slots)
+
+# Publishes ONE Instagram slot from data/instagram-plan.json. No approval call,
+# no LinkedIn dependency — fully automatic.
+#
+# Triggered by the Vercel route /api/cron/instagram-slot (repository_dispatch
+# `instagram-slot`), which itself is called by the external scheduler
+# (cron-job.org) at the devExplain posting times (IST):
+#   slot 1 Carousel       Mon-Fri 07:30 (02:00 UTC) | Sat-Sun 09:00 (03:30 UTC)
+#   slot 2 Single Image   Mon-Fri 12:30 (07:00 UTC) | Sat-Sun 13:00 (07:30 UTC)
+#   slot 3 Quiz card      daily 20:00 (14:30 UTC)
+#
+# Manual run: Actions -> "Instagram Daily Posts (3 slots)" -> Run workflow
+# (slot + optional date; enable dry_run to only render preview images).
+
+on:
+  repository_dispatch:
+    types: [instagram-slot]
+
+  workflow_dispatch:
+    inputs:
+      slot:
+        description: 'Slot to publish'
+        required: true
+        type: choice
+        default: '1'
+        options:
+          - '1'
+          - '2'
+          - '3'
+      date:
+        description: 'IST date YYYY-MM-DD (leave empty for today)'
+        required: false
+        type: string
+      dry_run:
+        description: 'Dry run: render preview images only (nothing published)'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: instagram-daily
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install canvas system dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential libcairo2-dev libpango1.0-dev libjpeg-dev libgif-dev librsvg2-dev fonts-dejavu-core fonts-noto-color-emoji
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Post Instagram slot
+        env:
+          SLOT: ${{ github.event.client_payload.slot || inputs.slot }}
+          POST_DATE: ${{ github.event.client_payload.date || inputs.date }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          # Instagram
+          INSTAGRAM_ACCESS_TOKEN: ${{ secrets.INSTAGRAM_ACCESS_TOKEN }}
+          INSTAGRAM_USER_ID: ${{ secrets.INSTAGRAM_USER_ID }}
+          INSTAGRAM_API_VERSION: ${{ vars.INSTAGRAM_API_VERSION }}
+          IMGBB_API_KEY: ${{ secrets.IMGBB_API_KEY }}
+          # Supabase (token store + posts log)
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          # AI image providers (chain: Gemini -> Cloudflare -> Pollinations -> OpenRouter -> canvas-only)
+          GEMINI_IMAGE_API_KEY: ${{ secrets.GEMINI_IMAGE_API_KEY }}
+          GEMINI_IMAGE_MODEL: ${{ secrets.GEMINI_IMAGE_MODEL }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_IMAGE_MODEL: ${{ secrets.CLOUDFLARE_IMAGE_MODEL }}
+          POLLINATIONS_API_KEY: ${{ secrets.POLLINATIONS_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          OPENROUTER_IMAGE_MODEL: ${{ secrets.OPENROUTER_IMAGE_MODEL }}
+          IMAGE_PROVIDER_ORDER: ${{ vars.IMAGE_PROVIDER_ORDER }}
+        run: |
+          if [ -z "$SLOT" ]; then
+            echo "::error::No slot provided"
+            exit 1
+          fi
+          ARGS="--slot $SLOT"
+          if [ -n "$POST_DATE" ]; then ARGS="$ARGS --date $POST_DATE"; fi
+          if [ "$DRY_RUN" = "true" ]; then ARGS="$ARGS --dry-run"; fi
+          echo "Running: node scripts/post-instagram-slot.js $ARGS"
+          node scripts/post-instagram-slot.js $ARGS
+
+      - name: Upload preview images (dry run)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: instagram-preview-${{ github.run_id }}-slot${{ github.event.client_payload.slot || inputs.slot }}
+          path: data/instagram-images/preview-*.jpg
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Commit Instagram log
+        if: success() && inputs.dry_run != true
+        run: |
+          git config user.name "CCAIP Daily Bot"
+          git config user.email "bot@ccaip-daily.com"
+          git add data/instagram-posts.json || true
+          if git diff --staged --quiet; then
+            echo "No changes to commit (skipped or already posted)."
+            exit 0
+          fi
+          SLOT_LABEL="${SLOT:-0}"
+          git commit -m "📸 instagram: $(TZ='Asia/Kolkata' date +'%Y-%m-%d') slot ${SLOT_LABEL}"
+          for attempt in 1 2 3; do
+            if git pull --rebase origin main && git push origin main; then
+              echo "Pushed on attempt $attempt"
+              exit 0
+            fi
+            echo "Push attempt $attempt failed — retrying..."
+            sleep $((attempt * 5))
+          done
+          echo "::error::Failed to push Instagram log after 3 attempts"
+          exit 1
+        env:
+          SLOT: ${{ github.event.client_payload.slot || inputs.slot }}

@@ -16,6 +16,7 @@
  */
 
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { isLinkedInDay } from './publish-schedule';
 
 export const MAX_CALL_ATTEMPTS = 3;
 /** Minimum gap between two calls for the same date (guards overlapping cron runs). */
@@ -56,9 +57,9 @@ export function getISTDate(now: Date = new Date()): string {
   return new Date(now.getTime() + 5.5 * 60 * 60 * 1000).toISOString().split('T')[0];
 }
 
-export function isPublishDayIST(date: string): boolean {
-  const day = Number(date.slice(8, 10));
-  return Number.isFinite(day) && day % 2 === 1;
+/** True on LinkedIn publish days: every 4 days, anchored on 2027-01-01 IST. */
+export function isLinkedInDayIST(date: string): boolean {
+  return isLinkedInDay(date);
 }
 
 export function getApprovalPhrase(): string {
@@ -314,12 +315,11 @@ export async function evaluateEligibility(date: string): Promise<EligibilityResu
   return { eligible: true, reason: 'eligible', articleTitle: todaysArticle.title };
 }
 
-/** Trigger the GitHub Actions workflow that publishes the approved article. */
-export async function dispatchPublishApproved(params: {
-  date: string;
-  approvalId: number;
-  isTest: boolean;
-}): Promise<void> {
+/** Trigger any GitHub Actions workflow wired to `on: repository_dispatch`. */
+export async function dispatchRepositoryEvent(
+  eventType: string,
+  clientPayload: Record<string, unknown> = {}
+): Promise<void> {
   const token = cleanEnv('GITHUB_DISPATCH_TOKEN');
   const repo = cleanEnv('GITHUB_REPO');
   if (!token || !repo) {
@@ -335,12 +335,8 @@ export async function dispatchPublishApproved(params: {
       'X-GitHub-Api-Version': '2022-11-28',
     },
     body: JSON.stringify({
-      event_type: GITHUB_DISPATCH_EVENT,
-      client_payload: {
-        date: params.date,
-        approval_id: params.approvalId,
-        test: params.isTest,
-      },
+      event_type: eventType,
+      client_payload: clientPayload,
     }),
     cache: 'no-store',
   });
@@ -351,4 +347,17 @@ export async function dispatchPublishApproved(params: {
       `GitHub repository_dispatch failed (HTTP ${response.status}): ${detail.slice(0, 200)}`
     );
   }
+}
+
+/** Trigger the GitHub Actions workflow that publishes the approved article. */
+export async function dispatchPublishApproved(params: {
+  date: string;
+  approvalId: number;
+  isTest: boolean;
+}): Promise<void> {
+  await dispatchRepositoryEvent(GITHUB_DISPATCH_EVENT, {
+    date: params.date,
+    approval_id: params.approvalId,
+    test: params.isTest,
+  });
 }

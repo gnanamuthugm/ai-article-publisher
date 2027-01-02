@@ -133,31 +133,37 @@ No Vercel cron is needed — the SUAT never expires.
 
 ## 6. Publishing flow test
 
-Publishing is gated by the Twilio voice approval call — see `PUBLISH_APPROVALS_SETUP.md`.
+Instagram is **fully automatic and independent** of LinkedIn / the Twilio approval
+call. It publishes 3 posts per day from `data/instagram-plan.json`:
+slot 1 Carousel, slot 2 Single Image, slot 3 Quiz card (see `AUTOMATION_SETUP.md`).
 
-1. **CCAIP Blog Publisher (Every 4 Days)** (`daily-article.yml`) only generates the article
-   (07:30 IST on its schedule day) and commits it. It no longer posts to LinkedIn/Instagram.
-2. **Publish Approval Call** (`approval-call.yml`) triggers the approval call at
-   09:30 / 11:30 / 13:30 IST when today's article exists and LinkedIn has not posted yet.
-   Saying "publish article now" on the call dispatches `publish-approved`.
-3. **Publish Approved Article** (`publish-approved.yml`) verifies the Supabase approval row
-   and then posts in order: LinkedIn → commit `data/linkedin-posts.json` →
-   **Post to Instagram** → commit `data/instagram-posts.json` + `data/instagram-images/`.
-   - If LinkedIn already posted today and `data/instagram-posts.json` has no entry for today,
-     the Instagram step posts immediately.
+1. **Instagram Plan** (`data/instagram-plan.json`) holds 90 days × 3 slots
+   (270 posts) imported from `data/devExplain_90_Day_Instagram_Content.csv`.
+   `instagram-plan.yml` auto-generates the next 90 days with Gemini when ≤ 7 days
+   remain.
+2. **External scheduler (cron-job.org)** calls
+   `POST /api/cron/instagram-slot?slot=1|2|3` at the IST posting times.
+   The route checks the plan + log and dispatches `instagram-slot`.
+3. **Instagram Daily Posts (3 slots)** (`instagram-daily.yml`) runs
+   `scripts/post-instagram-slot.js --slot N`:
+   - AI background (provider chain, text-free) + node-canvas 1080×1350 card
+   - imgbb upload → Instagram Graph API publish
+   - logs `data/instagram-posts.json` + Supabase `instagram_posts`
 4. Success criteria:
-   - Workflow step "Post to Instagram" is green and takes > 10 seconds.
-   - `data/instagram-posts.json` has today's entry with `postId`.
-   - `data/instagram-images/YYYY-MM-DD-slide1.jpg` and `-slide2.jpg` committed.
-   - Supabase `instagram_posts` has today's row.
-   - The carousel is visible on the Instagram profile.
-4. Failures fail the workflow (no `continue-on-error`) and log a clear message.
+   - Workflow step "Post Instagram slot" is green.
+   - `data/instagram-posts.json` has today's entry with `planPostId`, `slot`, `postId`, `imageUrls`.
+   - Supabase `instagram_posts` has today's `(date, slot)` row (quiz answer stored there
+     and **never** in the public caption).
+   - The post is visible on the Instagram profile.
+   - Images are **not** committed to git (hosted on imgbb; repo stays small).
+5. Failures fail the workflow (no `continue-on-error`) and log a clear message.
 
 ### Local dry checks (no posting)
 
 ```bash
-node --check scripts/post-to-instagram.js
-node --check scripts/generate-instagram-content.js
+node scripts/post-instagram-slot.js --slot 1 --date 2027-01-03 --dry-run   # renders previews
+node scripts/test-image-providers.js --chain                                # checks AI providers
+node --check scripts/post-instagram-slot.js
 npx tsc --noEmit
 ```
 
@@ -180,7 +186,9 @@ npx tsc --noEmit
 | `(#10) Application does not have permission` / 403 | Check configuration permissions include `instagram_basic` + `instagram_content_publish`, the tester invite is accepted, and the token was generated after the permission change (reconnect). |
 | Token stops working | Reconnect at `/api/auth/instagram`. A SUAT stops working if the app is removed from the business portfolio or the Instagram account moves to another business portfolio. |
 | `media_publish` rate limit | Max 100 API-published posts / 24h per account; carousel counts as one. |
-| Instagram step skipped with "LinkedIn has NOT posted today" | Instagram only runs after a successful LinkedIn post for the same IST date. |
+| `action: skipped, reason: no_plan_posts_today` | The plan `data/instagram-plan.json` has no row for that date (plan ended and the auto-generator has not extended yet — check the **Instagram Plan Generator** workflow). |
+| `action: skipped, reason: already_posted` | That `(date, slot)` is already in `data/instagram-posts.json` — nothing to do. |
+| Instagram images in git | Should never happen — `data/instagram-images/` is gitignored; only imgbb URLs are logged. |
 
 ---
 

@@ -5,6 +5,9 @@ const { default: path } = await import('node:path');
 const { GoogleGenAI } = await import('@google/genai');
 const { default: dotenv } = await import('dotenv');
 dotenv.config({ path: '.env.local' });
+const { getISTDate, isLinkedInDay } = require('../lib/publish-schedule.js');
+const { generateIllustration, buildIllustrationPrompt } = require('./lib/image-provider.js');
+const { uploadBufferToImgBB } = require('./lib/imgbb.js');
 
 // ============================================================
 // CCAIP Daily Blog Generator — Production
@@ -31,17 +34,43 @@ const SUPABASE_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 const STATE_PATH    = path.join(process.cwd(), 'data', 'publish-state.json');
 const USED_IMGS_PATH = path.join(process.cwd(), 'data', 'used-images.json');
 
-/** Load used image URLs from disk */
-function loadUsedImages() {
-  try { return new Set(JSON.parse(fs.readFileSync(USED_IMGS_PATH, 'utf8'))); }
-  catch { return new Set(); }
+/**
+ * Stable dedupe key for an image.
+ * Unsplash URLs contain a changing `ixid` query param, so the old code stored
+ * full URLs and thought the same photo was "new" every time. The photo id
+ * (`photo-1684369175809-f9642140a1bd`) is the real identity.
+ */
+function imageKey(url) {
+  const value = String(url || '').trim();
+  if (!value) return '';
+  const m = /photo-[a-z0-9-]+/i.exec(value);
+  if (m) return m[0].toLowerCase();
+  try {
+    const u = new URL(value);
+    return `${u.hostname}${u.pathname}`.toLowerCase();
+  } catch {
+    return value.toLowerCase();
+  }
 }
 
-/** Save used image URLs to disk */
+/** Load used image keys from disk (old full-URL entries are normalised). */
+function loadUsedImages() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(USED_IMGS_PATH, 'utf8'));
+    const keys = new Set();
+    for (const entry of Array.isArray(raw) ? raw : []) {
+      const key = imageKey(entry);
+      if (key) keys.add(key);
+    }
+    return keys;
+  } catch { return new Set(); }
+}
+
+/** Save used image keys to disk (sorted, stable). */
 function saveUsedImages(usedSet) {
   const dir = path.dirname(USED_IMGS_PATH);
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(USED_IMGS_PATH, JSON.stringify([...usedSet], null, 2), 'utf8');
+  fs.writeFileSync(USED_IMGS_PATH, JSON.stringify([...usedSet].filter(Boolean).sort(), null, 2), 'utf8');
 }
 
 /** @typedef {{ lastPublishedIndex: number, pendingTopics: Array<{topic:string,categoryId:string,failedAt:string}> }} PublishState */
@@ -145,13 +174,11 @@ async function supabaseInsert(table, record, retries = 3) {
   return false;
 }
 
-// ── Alternate day check ──────────────────────────────────────
-// Uses IST date (UTC+5:30) so publish day matches what user sees
-// Odd dates = publish (1,3,5...), Even dates = skip
+// ── LinkedIn publish day check ────────────────────────────────
+// Every 4 days anchored on 2027-01-01 IST (shared helper) — does NOT reset
+// at month boundaries and does NOT rely on the GitHub cron cadence.
 function isPublishDay() {
-  const istOffset = 5.5 * 60 * 60 * 1000;
-  const istNow    = new Date(Date.now() + istOffset);
-  return istNow.getUTCDate() % 2 === 1;
+  return isLinkedInDay(getISTDate());
 }
 
 const CATEGORY_SCHEDULE = [
@@ -353,35 +380,106 @@ function getTopicFallback(topicQuery) {
   return TOPIC_FALLBACK_IMAGES['default'];
 }
 
-async function fetchUnsplashImage(topicQuery, fallbackQuery, usedImages) {
-  const key = process.env.UNSPLASH_ACCESS_KEY;
+/** Pick the preferred static fallback only if it has never been used. */
+function pickUnusedFallback(topicQuery, usedImages) {
+  const preferred = getTopicFallback(topicQuery);
+  if (!usedImages.has(imageKey(preferred))) return preferred;
+  for (const url of Object.values(TOPIC_FALLBACK_IMAGES)) {
+    if (!usedImages.has(imageKey(url))) return url;
+  }
+  return null;
+}
 
-  // No API key — use topic-specific fallback (skip if already used)
-  if (!key || key.startsWith('your-')) {
-    const fallbacks = Object.values(TOPIC_FALLBACK_IMAGES).filter(url => !usedImages.has(url));
-    const preferred = getTopicFallback(topicQuery);
-    const img = !usedImages.has(preferred) ? preferred : (fallbacks[0] || preferred);
-    console.log(`🖼️  No Unsplash key — topic fallback: "${topicQuery}"`);
-    return img;
+/**
+ * Find a NEVER-USED Unsplash photo (dedupe by photo id).
+ * Returns { url, key } or null — never falls back to an already-used image.
+ */
+async function fetchUnsplashImage(topicQuery, fallbackQuery, usedImages) {
+  const apiKey = process.env.UNSPLASH_ACCESS_KEY;
+
+  // No API key — use a never-used topic fallback if available.
+  if (!apiKey || apiKey.startsWith('your-')) {
+    const fallback = pickUnusedFallback(topicQuery, usedImages);
+    if (fallback) {
+      console.log(`🖼️  No Unsplash key — unused topic fallback: "${topicQuery}"`);
+      return { url: fallback, key: imageKey(fallback) };
+    }
+    console.log('🖼️  No Unsplash key and all static fallbacks already used — using AI cover.');
+    return null;
   }
 
-  // With Unsplash API — fetch more results and skip already-used images
-  for (const q of [topicQuery, fallbackQuery, 'contact center AI technology', 'artificial intelligence business']) {
+  // With Unsplash API — search a few queries, only accept photos never used before.
+  const queries = [
+    topicQuery,
+    fallbackQuery,
+    'technology abstract',
+    'software developer workspace',
+    'cloud computing data center',
+  ].filter(Boolean);
+
+  for (const q of queries) {
     try {
-      const res = await fetch(`https://api.unsplash.com/search/photos?query=${encodeURIComponent(q)}&per_page=20&orientation=landscape&client_id=${key}`);
+      const res = await fetch(
+        `https://api.unsplash.com/search/photos?query=${encodeURIComponent(q)}&per_page=30&orientation=landscape&client_id=${apiKey}`
+      );
       if (!res.ok) continue;
       const data = await res.json();
-      if (data.results?.length > 0) {
-        // Filter out images already used in previous articles
-        const fresh = data.results.filter(r => !usedImages.has(r.urls.regular));
-        const pool  = fresh.length > 0 ? fresh : data.results; // fallback to all if all used
-        const pick  = pool[Math.floor(Math.random() * Math.min(5, pool.length))];
-        console.log(`🖼️  Unsplash query: "${q}" | fresh: ${fresh.length}/${data.results.length}`);
-        return pick.urls.regular;
+      const results = Array.isArray(data.results) ? data.results : [];
+      if (results.length === 0) continue;
+
+      const fresh = results.filter(r => {
+        const k = imageKey(r.urls?.regular || r.urls?.raw || '');
+        return k && !usedImages.has(k);
+      });
+      if (fresh.length === 0) {
+        console.log(`🖼️  Unsplash query: "${q}" | fresh: 0/${results.length} — trying next`);
+        continue;
       }
-    } catch (e) { console.warn(`⚠️ Unsplash:`, e.message); }
+      const pick = fresh[Math.floor(Math.random() * fresh.length)];
+      const url = pick.urls.regular;
+      console.log(`🖼️  Unsplash query: "${q}" | fresh: ${fresh.length}/${results.length} | ${imageKey(url)}`);
+      return { url, key: imageKey(url) };
+    } catch (e) {
+      console.warn(`⚠️ Unsplash:`, e.message);
+    }
   }
-  return getTopicFallback(topicQuery);
+
+  // No fresh Unsplash photo — try a never-used static fallback before AI.
+  const fallback = pickUnusedFallback(topicQuery, usedImages);
+  if (fallback) {
+    console.log(`🖼️  No fresh Unsplash results — unused topic fallback: "${topicQuery}"`);
+    return { url: fallback, key: imageKey(fallback) };
+  }
+  console.log('🖼️  No fresh Unsplash photo left — using AI cover.');
+  return null;
+}
+
+/**
+ * Generate a unique AI article cover (fallback when no unused stock photo is
+ * available). Uploaded to imgbb so the blog can display it.
+ */
+async function generateAiArticleCover(topic, category, data, today) {
+  try {
+    const prompt = buildIllustrationPrompt({
+      title: data.title || topic,
+      category: category.name,
+      kind: 'linkedin',
+      extra: `Editorial cover image for an article: ${data.summary || topic}. Wide landscape composition with dark negative space.`,
+    });
+    const art = await generateIllustration({
+      prompt,
+      width: 1200,
+      height: 630,
+      label: 'article-cover',
+    });
+    if (!art || !art.buffer) return null;
+    const url = await uploadBufferToImgBB(art.buffer, { name: `article-${today}` });
+    if (!url) return null;
+    return { url, source: `${art.provider}:${art.model}` };
+  } catch (err) {
+    console.warn(`⚠️ AI article cover failed: ${String((err && err.message) || err).slice(0, 160)}`);
+    return null;
+  }
 }
 
 async function generateArticle(topic, category) {
@@ -435,10 +533,10 @@ function saveArticles(articles) {
 async function main() {
   console.log(`\n🚀 CCAIP Blog Generator [PRODUCTION — alternate days]\n`);
 
-  // ── Alternate day gate ──
+  // ── LinkedIn publish day gate (every 4 days) ──
   if (!isPublishDay()) {
-    console.log('📅 Today is a rest day (alternate day schedule).');
-    console.log('⏭️  Skipping — next publish day is tomorrow.');
+    console.log('📅 Today is not a LinkedIn publish day (every 4 days: Jan 1 anchor).');
+    console.log('⏭️  Skipping article generation.');
     return;
   }
 
@@ -530,12 +628,37 @@ async function main() {
     return;
   }
 
-  // ── Load used images to avoid repeats ──
+  // ── Load used images to avoid repeats (dedupe by Unsplash photo id) ──
   const usedImages = loadUsedImages();
-  // Also seed from existing articles.json images
-  articles.forEach(a => { if (a.image) usedImages.add(a.image); });
+  // Also seed from existing articles.json images (covers old entries too)
+  articles.forEach(a => {
+    const key = imageKey(a && a.image);
+    if (key) usedImages.add(key);
+  });
 
-  const imageUrl = await fetchUnsplashImage(data.imageQuery, category.imageQuery, usedImages);
+  let imageUrl = null;
+  let imageSource = 'unsplash';
+  const picked = await fetchUnsplashImage(data.imageQuery, category.imageQuery, usedImages);
+  if (picked) {
+    imageUrl = picked.url;
+    imageSource = 'unsplash';
+  } else {
+    // Guaranteed-unique fallback: AI-generated cover hosted on imgbb.
+    const aiCover = await generateAiArticleCover(topic, category, data, today);
+    if (aiCover) {
+      imageUrl = aiCover.url;
+      imageSource = aiCover.source;
+    } else {
+      // Last resort: deterministic Pollinations URL (unique seed per article).
+      const visualPrompt = `Editorial digital illustration for a developer-education article about "${data.title || topic}" (${category.name}). Modern minimal flat-vector style, dark background, cyan and violet accents, no text, no words, no letters.`;
+      const seed = parseInt(today.replace(/-/g, ''), 10) % 100000000;
+      imageUrl =
+        `https://image.pollinations.ai/prompt/${encodeURIComponent(visualPrompt)}` +
+        `?width=1200&height=630&seed=${seed}&nologo=true`;
+      imageSource = 'pollinations-url';
+      console.log('🖼️  Using Pollinations direct URL as last-resort cover.');
+    }
+  }
 
   const article = {
     id: slug, slug,
@@ -560,10 +683,10 @@ async function main() {
   articles.unshift(article);
   saveArticles(articles);
 
-  // ── Track used image ──
-  usedImages.add(imageUrl);
+  // ── Track used image (photo-id key, not the full changing URL) ──
+  usedImages.add(imageKey(imageUrl));
   saveUsedImages(usedImages);
-  console.log(`🖼️  Image tracked (${usedImages.size} total used)`);
+  console.log(`🖼️  Image tracked (${usedImages.size} total used) — source: ${imageSource}`);
 
   // ── Update state on success ──
   if (isRetry) {
@@ -591,7 +714,7 @@ async function main() {
     article_id: slug,
     image_url: imageUrl,
     image_query: data.imageQuery || category.imageQuery,
-    source: 'unsplash',
+    source: imageSource,
     created_at: now.toISOString(),
   });
 

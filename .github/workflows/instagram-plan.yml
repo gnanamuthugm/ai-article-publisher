@@ -1,0 +1,100 @@
+name: Instagram Plan Generator (Next 3 Months)
+
+# Daily check: when the active plan (data/instagram-plan.json) has 7 days or
+# fewer left, Gemini generates the next 90 days (3 posts/day, 7-day batches),
+# validates everything and commits the extended plan. Zero manual work.
+#
+# Manual run: Actions -> "Instagram Plan Generator (Next 3 Months)" -> Run
+# workflow. `force = true` generates the next 90 days immediately (appended
+# after the current plan end). `dry_run = true` generates without writing.
+
+on:
+  schedule:
+    # 09:00 IST daily (03:30 UTC). Skips instantly when > 7 days remain.
+    - cron: '30 3 * * *'
+
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Generate the next 90 days immediately (even if plan has >7 days left)'
+        required: false
+        type: boolean
+        default: false
+      dry_run:
+        description: 'Dry run: generate and validate, but do not write/commit'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: instagram-plan
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      # First run upgrades the deterministic fallback quiz rows to real Gemini
+      # quizzes (only touches quiz rows with source != gemini; no-op afterwards).
+      - name: Enrich fallback quizzes with Gemini
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          INSTAGRAM_QUIZ_MODEL: ${{ vars.INSTAGRAM_QUIZ_MODEL }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          ARGS=""
+          if [ "$DRY_RUN" = "true" ]; then ARGS="$ARGS --dry-run"; fi
+          node scripts/enrich-instagram-quizzes.js $ARGS
+
+      - name: Generate next 90-day plan (only when <= 7 days remain)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          INSTAGRAM_PLAN_MODEL: ${{ vars.INSTAGRAM_PLAN_MODEL }}
+          FORCE: ${{ inputs.force }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          ARGS=""
+          if [ "$FORCE" = "true" ]; then ARGS="$ARGS --force"; fi
+          if [ "$DRY_RUN" = "true" ]; then ARGS="$ARGS --dry-run"; fi
+          echo "Running: node scripts/generate-instagram-plan.js $ARGS"
+          node scripts/generate-instagram-plan.js $ARGS
+
+      - name: Commit extended plan
+        if: success() && inputs.dry_run != true
+        run: |
+          git config user.name "CCAIP Daily Bot"
+          git config user.email "bot@ccaip-daily.com"
+          git add data/instagram-plan.json || true
+          if git diff --staged --quiet; then
+            echo "Plan unchanged — nothing to commit."
+            exit 0
+          fi
+          git commit -m "🗓️ instagram plan: update ($(TZ='Asia/Kolkata' date +'%Y-%m-%d'))"
+          for attempt in 1 2 3; do
+            if git pull --rebase origin main && git push origin main; then
+              echo "Pushed on attempt $attempt"
+              exit 0
+            fi
+            echo "Push attempt $attempt failed — retrying..."
+            sleep $((attempt * 5))
+          done
+          echo "::error::Failed to push plan commit after 3 attempts"
+          exit 1
